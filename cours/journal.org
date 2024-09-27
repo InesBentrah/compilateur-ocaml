@@ -28,3 +28,12 @@
     https://listes.u-paris.fr/wws/info/m1.2024.compilation.info
 *** TODO Prochain séance de cours
     - Finir la gestion des commentaires dans ~marthe.ml~.
+* Cours 02 <2024-09-27>
+** Aperçu de flap
+   Voir les [[file:cours-flap.pdf][transparents]].
+** Analyse syntaxique appliquée
+   Voir les [[file:cours-parsing.pdf][transparents]].
+** La semaine prochaine
+   - En TP : une initiation à Menhir.
+
+   - En cours : le démarrage du jalon 1.
