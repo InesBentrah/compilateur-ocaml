@@ -37,3 +37,14 @@
    - En TP : une initiation à Menhir.
 
    - En cours : le démarrage du jalon 1.
+* Cours 03 <2024-10-04>
+** Aperçu de la syntaxe abstraite pour Flap
+   Voir les [[file:cours-hopix.pdf][transparents]] incomplets et le code du
+   module ~HopixAST~, lu en détail durant la séance.
+** Jalon 1
+   Le jalon 1 a été distribué.
+** La semaine prochaine
+   - En TP : travail sur le jalon 1
+
+   - En cours : questions/réponses au sujet du jalon 1 et introduction à
+     l'interprétation des programmes Hopix.
