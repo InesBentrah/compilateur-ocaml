@@ -15,7 +15,7 @@ The easiest way to install all of them is via OPAM.
 ```shell
 $ opam install dune utop
 $ dune build flap.opam
-$ opam install --deps-only -y .
+$ opam install --deps-only --with-test -y .
 ```
 
 ## Build instructions
