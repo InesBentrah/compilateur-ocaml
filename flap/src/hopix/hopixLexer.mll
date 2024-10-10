@@ -37,6 +37,7 @@ let integer = '-'? (digit+ | "0x" hex_digit+ | "0b" ['0' '1']+ | "0o" ['0'-'7']+
 let escaped_char = '\\'(['0'-'1']['0'-'9']['0'-'9'] | '2'['0'-'4']['0'-'9'] | '2'['5']['0'-'5'])
 let escaped_hex = "0x" hex_digit hex_digit
 let printable = '\033' | ['\035'-'\038'] | ['\040'-'\125']
+(* mettre les integers dans atom (pour octale et binaire *)
 let atom = '\\' | '\n' | '\t' | '\b' | '\r' | escaped_hex | escaped_char
 
 let allowed_char = atom | "\'" | '"'
@@ -95,6 +96,12 @@ rule token = parse
   | '>'             { RANGLE                      }
   | '{'             { LBRACKET                    }
   | '}'             { RBRACKET                    }
+  | '&'             { AMPERSAND                   } 
+  | '|'             { PIPE                        }
+  | '['             { LHOOK                       }
+  | ']'             { RHOOK                       }
+  | '.'             { DOT                         }
+  | '_'             { UNDERSCORE                  }
   (* Syntax *)
   | integer as _int { INT (int_of_string _int)    }
   | '"'             { read_string (Buffer.create 10) lexbuf }
