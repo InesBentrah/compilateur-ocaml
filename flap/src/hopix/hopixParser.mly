@@ -7,7 +7,7 @@
 %}
 
 %token<string> STRING IDENT CONSTR_IDENT TYPE_VAR
-%token<int> INT
+%token<int64> INT
 %token<char> CHAR
 
 (* Keywords *)
@@ -22,6 +22,8 @@
 %right PLUS MINUS
 %right STAR SLASH
 
+%right PIPE AMPERSAND
+
 %start<HopixAST.t> program
 
 %%
@@ -29,30 +31,47 @@
 program : d=definition EOF  { d }
 
 definition : 
-  | TYPE type_con=located(IDENT) { DefineType(TCon(type_con), [], Abstract) }
-  | TYPE type_con=located(IDENT) LANGLE tvars=type_vars RANGLE { DefineType(TCon(type_con), tvars, Abstract) }
-  | TYPE type_con=located(IDENT) LANGLE tvars=type_vars RANGLE EQUAL tdef=tdefinition { DefineType(TCon(type_con), tvars, tdef) }
-  | EXTERN var_id=located(IDENT) COLON type_schema { DeclareExtern(var_id, type_schema) }
+  | TYPE tc=located(type_constructor) tv = type_vars td=tdefinition { DefineType(tc, tv, td) }
+  | EXTERN var_id=located(IDENT) COLON t_scheme=located(type_schema) { DeclareExtern(var_id, t_scheme) }
   | v=vdefinition { DefineValue(v) }
 
-type_vars : 
-  | tvar=located(TYPE_VAR) { [TId(tvar)] }
-  | tvar=located(TYPE_VAR) COMMA tvars=type_vars { TId(tvar) :: tvars }
+type_constructor:
+  | IDENT { TCon($1) }
+
+type_vars:
+  | LANGLE separated_nonempty_list(COMMA, located(typeOvar)) RANGLE { $2 }
+  | { [] }
+
+type_var:
+  | TYPE_VAR  { TId($1) }
 
 tdefinition : 
-  | constr_id=located(CONSTR_IDENT) { [(KId(constr_id) * [])] }
-  | tdef=tdefinition PIPE constr_id=located(CONSTR_IDENT) { DefineSumType( (KId(constr_id) * []) :: tdef ) }
-  | constr_id=located(CONSTR_IDENT) LPAREN lty=ltypes RPAREN { [(KId(constr_id) * lty)] }
-  | tdef=tdefinition PIPE constr_id=located(CONSTR_IDENT) LPAREN lty=ltypes RPAREN { DefineSumType( (KId(constr_id) * lty) :: tdef ) }
-  | p=prodE { DefineRecordType(p) }
+  | sumtype     { DefineSumType($1)     }
+  | recordtype  { DefineRecordType($1)  }
   | { Abstract }
 
-prodE :
-  | label_id=located(IDENT) COLON t=located(typeO) { [(label_id, t)]}
-  | label_id=located(IDENT) COLON t=located(typeO) p=prodE { (label_id, t) :: p }
+sumtype:
+  | PIPE? constr_id = located(constructor) s = sumtype_hint { [(constr_id, s)]  }
+  | sumtype PIPE located(constructor) sumtype_hint          { ($3, $4)::($1)    }
+
+sumtype_hint:
+  | RPAREN separated_nonempty_list(COMMA, located(typeO)) RPAREN  { $2 }
+  | { [] }
+
+recordtype:
+  | LBRACKET r = separated_nonempty_list(COMMA, record_element) RBRACKET  { r }
+
+record_element:
+  | label_id = located(label) COLON t=located(typeO)  { (label_id, t) }
+
+constructor:
+  | CONSTR_IDENT { KId($1)  }
+
+label:
+  | IDENT { LId($1) }
 
 vdefinition : 
-  | LET var_id=located(IDENT) COLON type_schema=type_schema EQUAL e=located(expr) { SimpleValue(var_id, Some type_schema, e) } // big doute hein
+  | LET var_id=located(IDENT) COLON t_scheme=located(type_schema) EQUAL e=located(expr) { SimpleValue(var_id, Some t_scheme, e) } // big doute hein
   | LET var_id=located(IDENT) EQUAL e=located(expr) { SimpleValue(var_id, None, e) } // big doute hein
   | FUN lfd=lfdefinition { RecFunctions(lfd) }
 
@@ -65,23 +84,23 @@ fundef :
   | COLON tscheme=type_schema var_id=located(IDENT) p=located(pattern) EQUAL e=located(expr) { FunctionDefinition (p, e) } // ??
 
 typeO : 
-  | type_con=IDENT { TyCon(TCon(type_con), []) } 
+  | type_constructor type_hint { TyCon($1, (fun o -> match o with Some x -> x | None -> []) $2) } 
   | type_con=IDENT LANGLE lty=ltypes RANGLE { TyCon(TCon(type_con), lty) }
   | t1=located(typeO) ARROW t2=located(typeO) { TyArrow(t1, t2) }
-  | type_variable=TYPE_VAR { TyVar(TId(type_variable)) }
+  | typeOvar { $1 }
   | LPAREN t=typeO RPAREN { t }
 
+typeOvar:
+  | type_var { TyVar ($1) }
+
 ltypes : 
-  | tvar=located(typeO) { [t] }
+  | tvar=located(typeO) { [tvar] }
   | t=located(typeO) COMMA lty=ltypes { t :: lty }
 
 type_schema : 
-  | LHOOK ltvars=ltyvars RHOOK t=located(typeO) { ForallTy(ltvars, t) }
-  | t=located(typeO) { ForallTy([], t) }
+  | LHOOK separated_nonempty_list(COMMA, located(type_var)) RHOOK located(typeO) { ForallTy ($2, $4)}
+  | located(typeO) { ForallTy ([], $1)}
 
-ltyvars :
-  | tvar=located(TYPE_VAR)  { [tvar] }
-  | tvar=located(TYPE_VAR) COMMA ltvars=ltyvars { tvar :: ltvars }
 
 expr : 
   | i=INT { Litteral( LInt(i) ) }
@@ -138,33 +157,36 @@ branch :
   | p=located(pattern) ARROW e=located(expr) { Branch(p, e) }
 
 pattern : 
-  | var_id=located(IDENT) { PVariable(Id(var_id)) }
+  | located(identifier) { PVariable($1) }
   | UNDERSCORE { PWildcard }
-  | LPAREN RPAREN { }
-  | LPAREN lp=lpattern RPAREN { PTuple(lp) }
+  | LPAREN lp = separated_list(COMMA, located(pattern)) RPAREN { PTuple(lp) }
   | p=located(pattern) COLON t=located(typeO) { PTypeAnnotation(p, t) }
-  | i=located(INT) { PLitteral(LInt(i)) }
-  | s=located(STRING) { PLitteral(LString(s)) }
-  | c=located(CHAR) { PLitteral(LChar(c)) }
-  | constr_id=located(CONSTR_IDENT) { PTaggedValue(constr_id, None, []) }
-  | constr_id=located(CONSTR_IDENT) LANGLE RANGLE { PTaggedValue(constr_id, None, []) }
-  | constr_id=located(CONSTR_IDENT) LANGLE lty=ltypes RANGLE { PTaggedValue(constr_id, Some lty, []) }
-  | constr_id=located(CONSTR_IDENT) LPAREN lp=lpattern RPAREN { PTaggedValue(constr_id, None, lp) }
-  | constr_id=located(CONSTR_IDENT) LANGLE RANGLE LPAREN lp=lpattern RPAREN { PTaggedValue(constr_id, None, lp) }
-  | constr_id=located(CONSTR_IDENT) LANGLE lty=ltypes RANGLE LPAREN lp=lpattern RPAREN { PTaggedValue(constr_id, Some lty, lp) }
-  | LANGLE RANGLE { PRecord([], None) }
-  | LANGLE lty=ltypes RANGLE { PRecord([], Some lty) }
-  | lbpt=labelp LANGLE lty=ltypes RANGLE { PRecord(lbpt, Some lty) }
-  | p1=located(pattern) PIPE p2=located(pattern) { POr(p1, p2) }
-  | p1=located(pattern) AMPERSAND p2=located(pattern) { PAnd(p1, p2)}
+  | located(p_literal)  { PLiteral($1)}
+  | located(constructor) type_hint p_constr_list { PTaggedValue($1, $2, $3) }
+  | LBRACKET separated_nonempty_list(COMMA, p_record) RBRACKET type_hint { PRecord($2, $4) }
+  | separated_nonempty_list(PIPE, located(pattern)) { POr($1)}
+  | separated_nonempty_list(AMPERSAND, located(pattern)) { PAnd($1)}
 
-lpattern : 
-  | p=pattern { [p] }
-  | p=pattern COMMA lp=lpattern { p :: lp }
 
-labelp :
-  | label_id=located(IDENT) EQUAL p=located(pattern) { [label_id, p] }
-  | label_id=located(IDENT) EQUAL p=located(pattern) COMMA lbpt=labelp { [label_id, p] :: lbpt }
+p_literal:
+  | INT   { LInt($1)    }
+  | STRING{ LString($1) }
+  | CHAR  { LChar($1)    }
+
+type_hint:
+  | LANGLE separated_list(COMMA, located(typeO)) RANGLE { Some($2)  }
+  | { None }
+
+p_constr_list:
+  | LPAREN separated_nonempty_list(COMMA, located(pattern)) RPAREN { $2  }
+  | { [] }
+
+identifier:
+  | IDENT { Id($1) }
+
+p_record:
+  | located(label) EQUAL located(pattern) { ($1, $3)  }
+
 
 binop :
   | PLUS      { Id("+") }
@@ -182,4 +204,4 @@ binop :
   Position.with_poss $startpos $endpos x
 }
 
-// 1 + 2 -> Apply (Apply (Id "'+'", Literal(Lint 1)), Literal(Lint 2)
+// 1 + 2 -> Apply (Apply (Variable(Id "'+'"), Literal(Lint 1)), Literal(Lint 2)
