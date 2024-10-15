@@ -103,7 +103,7 @@ rule token = parse
   | '.'             { DOT                         }
   | '_'             { UNDERSCORE                  }
   (* Syntax *)
-  | integer as _int { INT (int_of_string _int)    }
+  | integer as _int { INT (Int64.of_string _int)    }
   | '"'             { read_string (Buffer.create 10) lexbuf }
   | '\'' allowed_char '\'' as _char { CHAR (_char.[1]) }
   | something_id as _ident { IDENT (_ident)       }
@@ -117,7 +117,7 @@ and read_string buf = parse
   | eof             { error lexbuf "string not closed." }
   | '"'             { STRING (Buffer.contents buf) }
   | allowed_c_in_str{ Buffer.add_string buf (Lexing.lexeme lexbuf); read_string buf lexbuf }
-  | _ as bad_char   { error lexbuf "character not allowed in a string." }
+  | _               { error lexbuf "character not allowed in a string." }
 and ignore_comment depth = parse
   (* Saves how deep we are in a comment, and continues until we finally get out*)
   | "*}"            { if depth = 0 then token lexbuf else ignore_comment (depth - 1) lexbuf }
