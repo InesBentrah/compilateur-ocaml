@@ -34,16 +34,13 @@ let type_variable = '`' something_id
 
 let integer = '-'? (digit+ | "0x" hex_digit+ | "0b" ['0' '1']+ | "0o" ['0'-'7']+)
 
-let escaped_char = '\\'(['0'-'1']['0'-'9']['0'-'9'] | '2'['0'-'4']['0'-'9'] | '2'['5']['0'-'5'])
+let char_code = (['0'-'1']['0'-'9']['0'-'9'] | '2'['0'-'4']['0'-'9'] | '2'['5']['0'-'5'])
 let escaped_hex = "0x" hex_digit hex_digit
-let printable = '\033' | ['\035'-'\038'] | ['\040'-'\125']
+let printable = '\033' | ['\035'-'\038'] | ['\040'-'\125'] | ' '
 (* mettre les integers dans atom (pour octale et binaire *)
-let atom = '\\' | '\n' | '\t' | '\b' | '\r' | escaped_hex | escaped_char
-
-let allowed_char = atom | "\'" | '"'
-let allowed_c_in_str = atom | '\'' | "\""
-
-let character = '\'' allowed_char '\''
+let escaped_char = "\\" | "\n" | "\b" | "\r" | "\t"
+let allowed_char = "'" (printable | "\'" | '"') "'"
+let allowed_c_in_str = printable | '\'' | "\"" | '\\' char_code | escaped_char | '\\'escaped_hex
 
 rule token = parse
   (** Layout *)
@@ -105,7 +102,20 @@ rule token = parse
   (* Syntax *)
   | integer as _int { INT (Int64.of_string _int)    }
   | '"'             { read_string (Buffer.create 10) lexbuf }
-  | '\'' allowed_char '\'' as _char { CHAR (_char.[1]) }
+  (* Si un char est écrit de façon civilisée *)
+  | '\'' printable '\'' as _char { CHAR (_char.[1]) }
+  (* S'il est en base 10 *)
+  | "'\\" char_code '\'' as _char { CHAR (String.sub _char 2 3 |> int_of_string |> Char.chr)}
+  (* S'il est en bas 16  *)
+  | "'\\" escaped_hex '\'' as _char { CHAR (String.sub _char 2 4 |> int_of_string |> Char.chr)}
+  (* S'il est échapé     *)
+  | "'\\n'"   { CHAR ('\n')}
+  | "\\\\"    { CHAR ('\\')}
+  | "'\\r'"   { CHAR ('\r')}
+  | "'\\b'"   { CHAR ('\b')}
+  | "'\\t'"   { CHAR ('\t')}
+  | "'\\''"   { CHAR ('\'')}
+  (* la suite *)
   | something_id as _ident { IDENT (_ident)       }
   | constr_id as _constr_id { CONSTR_IDENT (_constr_id) }
   | type_variable as _type_var { TYPE_VAR (_type_var) }
@@ -117,6 +127,11 @@ and read_string buf = parse
   | eof             { error lexbuf "string not closed." }
   | '"'             { STRING (Buffer.contents buf) }
   | allowed_c_in_str{ Buffer.add_string buf (Lexing.lexeme lexbuf); read_string buf lexbuf }
+  | "\\n"           { Buffer.add_string buf "\n"; read_string buf lexbuf}
+  | "\\b"           { Buffer.add_string buf "\b"; read_string buf lexbuf}
+  | "\\t"           { Buffer.add_string buf "\t"; read_string buf lexbuf}
+  | "\\r"           { Buffer.add_string buf "\r"; read_string buf lexbuf}
+  | "\\\\"          { Buffer.add_string buf "\\"; read_string buf lexbuf}
   | _               { error lexbuf "character not allowed in a string." }
 and ignore_comment depth = parse
   (* Saves how deep we are in a comment, and continues until we finally get out*)
