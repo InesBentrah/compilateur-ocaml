@@ -9,7 +9,7 @@
     f lexbuf
 
   let error lexbuf =
-    error "during lexing" (lex_join lexbuf.lex_start_p lexbuf.lex_curr_p)
+    error "lexing" (lex_join lexbuf.lex_start_p lexbuf.lex_curr_p)
 
 
 }
