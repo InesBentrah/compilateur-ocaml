@@ -17,19 +17,29 @@
 %token PLUS MINUS STAR SLASH LAND LOR ISEQUAL ISLEQ ISGEQ ISLESS ISGREATER
 
 (* Symbols *)
-%token EQUAL EXCLAM BACKSLASH COLON SEMICOLON AFFECT ARROW LPAREN RPAREN COMMA LANGLE RANGLE LBRACKET RBRACKET AMPERSAND PIPE LHOOK RHOOK DOT UNDERSCORE
+%token EQUAL EXCLAM BACKSLASH COLON SEMICOLON AFFECT ARROW LPAREN RPAREN COMMA LANGLE 
+%token RANGLE LBRACKET RBRACKET AMPERSAND PIPE LHOOK RHOOK DOT UNDERSCORE
 
+
+%right ARROW
+%right SEMICOLON
+%left AFFECT
+%left EXCLAM COLON
 
 %left LPAREN
 
-%left LOR LAND
+%left LOR
+%left LAND
 %left ISEQUAL ISLEQ ISGEQ ISLESS ISGREATER
+
 %left PLUS MINUS
 %left STAR SLASH
 
-%right ARROW SEMICOLON COLON
-%start<HopixAST.t> program
+%left funConf
+%left defLocale
 
+
+%start<HopixAST.t> program
 %%
 
 %inline parens(X) : LPAREN x=X RPAREN {x}
@@ -41,6 +51,7 @@ program : list(located(definition)) EOF  { $1 }
 
 definition : 
   | TYPE tc=located(type_constructor) tv = type_vars EQUAL td=tdefinition { DefineType(tc, tv, td) }
+  | TYPE tc=located(type_constructor) tv = type_vars { DefineType(tc, tv, Abstract) }
   | EXTERN var_id=located(identifier) COLON t_scheme=located(type_scheme) { DeclareExtern(var_id, t_scheme) }
   | v=vdefinition { DefineValue(v) }
 
@@ -57,7 +68,6 @@ type_var:
 tdefinition : 
   | sumtype     { DefineSumType($1)     }
   | recordtype  { DefineRecordType($1)  }
-  | { Abstract }
 
 sumtype:
   | PIPE? l=separated_nonempty_list(PIPE, sumtype_hints) { l }
@@ -79,13 +89,19 @@ label:
   | IDENT { LId($1) }
 
 vdefinition : 
-  | LET var_id=located(identifier) COLON t_scheme=located(type_scheme) EQUAL e=located(expr) { SimpleValue(var_id, Some t_scheme, e) } // big doute hein
-  | LET var_id=located(identifier) EQUAL e=located(expr) { SimpleValue(var_id, None, e) }
+  | LET var_id=located(identifier) v=valueListe EQUAL e=located(expr) { SimpleValue(var_id, v, e) }
+  | FUN separated_nonempty_list(AND, fundef) { RecFunctions($2) }
+  
+vdefLocale : 
+  | LET var_id=located(identifier) v=valueListe EQUAL e=located(expr) %prec defLocale { SimpleValue(var_id, v, e) }
   | FUN separated_nonempty_list(AND, fundef) { RecFunctions($2) }
 
+valueListe : 
+  | COLON t_scheme=located(type_scheme) { Some t_scheme }
+  | { None }
+
 fundef : 
-  | var_id=located(identifier) p=located(pattern_or) EQUAL e=located(expr) { (var_id, None, FunctionDefinition(p, e)) }
-  | COLON tscheme=located(type_scheme) var_id=located(identifier) p=located(pattern_or) EQUAL e=located(expr) { (var_id, Some(tscheme), FunctionDefinition (p, e)) } // ??
+  | v=valueListe var_id=located(identifier) p=located(pattern) EQUAL e=located(expr) %prec funConf { (var_id, v, FunctionDefinition(p, e)) }
 
 typeO : 
   | type_constructor type_hint { TyCon($1, (fun o -> match o with Some x -> x | None -> []) $2) } 
@@ -101,22 +117,21 @@ type_scheme :
   | located(typeO) { ForallTy ([], $1)}
 
 expr : 
-  | located(binop) { Variable($1, None) }
   | located(literal)  { Literal($1) }
   | located(identifier) type_hint { Variable($1, $2)}
-  | located(constructor) type_hint {Tagged($1, $2, [])}
+  | located(constructor) type_hint{Tagged($1, $2, [])} 
   | located(constructor) type_hint parens(separated_nonempty_list(COMMA, located(expr))) { Tagged($1, $2, $3)}
   | LPAREN RPAREN { Tuple([]) }
   | LPAREN e=located(expr) COMMA lexpr=separated_nonempty_list(COMMA, located(expr)) RPAREN { Tuple(e :: lexpr) }
   | brackets(separated_nonempty_list(COMMA, e_record)) type_hint { Record($1, $2)}
   | located(expr) DOT located(label) type_hint { Field($1, $3, $4) }
-  | e=located(expr) SEMICOLON e2=located(expr) { Sequence([e ; e2]) } // association a droite
-  | v=vdefinition SEMICOLON e=located(expr) { Define(v, e) }
+  | e=located(expr) SEMICOLON e2=located(expr) { Sequence([e ; e2]) }
+  | v=vdefLocale SEMICOLON e=located(expr) { Define(v, e) }
   | BACKSLASH p=located(pattern) ARROW e=located(expr) { Fun(FunctionDefinition(p, e)) }
   | e1=located(expr) e2=located(expr) { Apply (e1, e2) }
-  (*| e1=located(expr) bp=located(expr) e2=located(expr) { Apply( Apply(bp, e1), e2) } //??*)
+  | e1=located(expr) bp=binop e2=located(expr) { Apply(Position.unknown_pos (Apply(Position.unknown_pos(Variable(Position.unknown_pos bp, None)), e1)), e2) }
   | MATCH e=parens(located(expr)) LBRACKET PIPE? b=separated_nonempty_list(PIPE, located(branch)) RBRACKET { Case(e, b) }
-  (*| IF e1=parens(located(expr)) THEN e2=brackets(located(expr)) { IfThenElse(e1, Tuple([e2]), Tuple([])) } // Le 2e argument est un tuple car un if sans else retourne un unit *)
+  | IF e1=parens(located(expr)) THEN e2=brackets(located(expr)) { IfThenElse(e1, e2, Position.unknown_pos (Tuple [])) } // Le 2e argument est un tuple car un if sans else retourne un unit
   | IF e1=parens(located(expr)) THEN e2=brackets(located(expr)) ELSE e3=brackets(located(expr)) { IfThenElse(e1, e2, e3) }
   | REF e=located(expr) { Ref(e) } 
   | e1=located(expr) AFFECT e2=located(expr) { Assign(e1, e2) }
@@ -142,26 +157,17 @@ pattern :
   | p1=located(pattern) PIPE p2=located(pattern) { POr([p1; p2]) }
   | p1=located(pattern) AMPERSAND p2=located(pattern) { PAnd([p1; p2]) }
 
-
-pattern_or:
-  | pattern_and { $1 }
-  | located(pattern_and) PIPE separated_nonempty_list(PIPE, located(pattern_and)) { POr(($1)::($3)) } 
-
-pattern_and:
-  | pattern { $1 }
-  | located(pattern) AMPERSAND separated_nonempty_list(AMPERSAND, located(pattern)) { PAnd(($1)::($3)) }
-
 literal:
   | INT     { LInt($1)    }
   | STRING  { LString($1) }
-  | CHAR    { LChar($1)    }
+  | CHAR    { LChar($1)   }
 
 type_hint:
   | angles(separated_list(COMMA, located(typeO))) { Some($1)  }
   | { None }
 
 p_constr_list:
-  | parens(separated_nonempty_list(COMMA, located(pattern_or))) { $1 }
+  | parens(separated_nonempty_list(COMMA, located(pattern))) { $1 }
   | { [] }
 
 identifier:
@@ -171,7 +177,7 @@ e_record:
   | located(label) EQUAL located(expr)  { ($1, $3) }
 
 p_record:
-  | located(label) EQUAL located(pattern_or) { ($1, $3)  }
+  | located(label) EQUAL located(pattern) { ($1, $3)  }
 
 binop :
   | PLUS      { Id("+") }
@@ -191,3 +197,4 @@ binop :
 }
 
 // 1 + 2 -> Apply (Apply (Variable(Id "'+'"), Literal(Lint 1)), Literal(Lint 2)
+(* menhir --explain src/hopix/hopixParser.mly *)
