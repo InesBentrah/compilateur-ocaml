@@ -48,3 +48,7 @@
 
    - En cours : questions/réponses au sujet du jalon 1 et introduction à
      l'interprétation des programmes Hopix.
+* Cours 04 <2024-10-11>
+  Voir les [[file:cours-interpretation.pdf][transparents]].
+* Cours 05 <2024-10-18>
+  Suite des [[file:cours-interpretation.pdf][transparents]].
