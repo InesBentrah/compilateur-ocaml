@@ -35,8 +35,10 @@
 %left PLUS MINUS
 %left STAR SLASH
 
+(*
 %left PIPE
 %left AMPERSAND
+*)
 
 %left funConf
 %left defLocale
@@ -189,6 +191,24 @@ e_record:
 p_record:
   | located(label) EQUAL located(pattern_or) { ($1, $3)  }
 
+(** À utiliser pour les opérateurs binaires sur les expressions.
+var_binop(X):
+  | located(X)  { Variable($1, None) }
+
+binop_pm:
+  | PLUS  { Id("`+`")  }
+  | MINUS { Id("`-`")  }
+
+binop_ss:
+  | STAR  { Id("`*`")  }
+  | SLASH { Id("`/`")  }
+
+binop_lor:
+  | LOR   { Id("`||`") }
+
+binop_land:
+  | LAND  { Id("`&&`") }
+*)
 binop :
   | PLUS      { Id("`+`") }
   | MINUS     { Id("`-`") }
@@ -213,13 +233,13 @@ binop :
 
 math_expr:
   | term
-  | produit  math_expr
+  | term P/M math_expr
 
 term:
-  | produit PM term
-  | produit
-
-produit:
   | facteur
+  | facteur S/S term
+
+facteur:
   | LPAREN math_expr RPAREN
+  | literal
 *)

@@ -4,17 +4,12 @@
   open Position
   open HopixParser
 
-  exception UnfinishedString of string
-  exception CharacterNotAllowedInAString of (string * char)
-  exception UnifinishedComment of string
-
   let next_line_and f lexbuf  =
     Lexing.new_line lexbuf;
     f lexbuf
 
   let error lexbuf =
     error "lexing" (lex_join lexbuf.lex_start_p lexbuf.lex_curr_p)
-
 
 }
 
@@ -40,7 +35,7 @@ let printable = '\033' | ['\035'-'\038'] | ['\040'-'\125'] | ' '
 (* mettre les integers dans atom (pour octale et binaire *)
 let escaped_char = "\\" | "\n" | "\b" | "\r" | "\t"
 let allowed_char = "'" (printable | "\'" | '"') "'"
-let allowed_c_in_str = printable | '\'' | "\"" | '\\' char_code | escaped_char | '\\'escaped_hex
+let allowed_c_in_str = printable | '\''
 
 rule token = parse
   (** Layout *)
@@ -100,7 +95,7 @@ rule token = parse
   | '.'             { DOT                         }
   | '_'             { UNDERSCORE                  }
   (* Syntax *)
-  | integer as _int { INT (Int64.of_string _int)    }
+  | integer as _int { try INT (Int64.of_string _int) with Failure _ -> error lexbuf "Integer literal too large."    }
   | '"'             { read_string (Buffer.create 10) lexbuf }
   (* Si un char est écrit de façon civilisée *)
   | '\'' printable '\'' as _char { CHAR (_char.[1]) }
@@ -124,7 +119,7 @@ rule token = parse
 and read_string buf = parse
   (* Reads all charactes until the end of the string and saves them in a buffer *)
   (* Creates a STRING token with the content of the buffer as value *)
-  | eof             { error lexbuf "string not closed." }
+  | eof             { error lexbuf "Unterminated string." }
   | '"'             { STRING (Buffer.contents buf) }
   | allowed_c_in_str{ Buffer.add_string buf (Lexing.lexeme lexbuf); read_string buf lexbuf }
   | "\\n"           { Buffer.add_string buf "\n"; read_string buf lexbuf}
@@ -132,6 +127,9 @@ and read_string buf = parse
   | "\\t"           { Buffer.add_string buf "\t"; read_string buf lexbuf}
   | "\\r"           { Buffer.add_string buf "\r"; read_string buf lexbuf}
   | "\\\\"          { Buffer.add_string buf "\\"; read_string buf lexbuf}
+  | "\\\""          { Buffer.add_string buf "\""; read_string buf lexbuf}
+  | '\\' char_code as _char { String.sub _char 1 3 |> int_of_string |> Char.chr |> String.make 1 |> Buffer.add_string buf; read_string buf lexbuf}
+  | '\\' escaped_hex as _char { String.sub _char 1 4 |> int_of_string |> Char.chr |> String.make 1 |> Buffer.add_string buf; read_string buf lexbuf}
   | _               { error lexbuf "character not allowed in a string." }
 and ignore_comment depth = parse
   (* Saves how deep we are in a comment, and continues until we finally get out*)
