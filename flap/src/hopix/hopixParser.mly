@@ -22,9 +22,12 @@
 
 
 %right ARROW
+%left COLON
+
+(*
 %right SEMICOLON
 %left AFFECT
-%left EXCLAM COLON
+%left EXCLAM
 
 %left LPAREN
 
@@ -35,14 +38,11 @@
 %left PLUS MINUS
 %left STAR SLASH
 
-(*
 %left PIPE
 %left AMPERSAND
-*)
 
 %left funConf
-%left defLocale
-
+*)
 
 %start<HopixAST.t> program
 %%
@@ -52,121 +52,10 @@
 %inline angles(X) : LANGLE x=X RANGLE {x}
 %inline brackets(X) : LBRACKET x=X RBRACKET {x}
 
-program : list(located(definition)) EOF  { $1 }
 
-definition :
-  | TYPE tc=located(type_constructor) tv = type_vars EQUAL td=tdefinition { DefineType(tc, tv, td) }
-  | TYPE tc=located(type_constructor) tv = type_vars { DefineType(tc, tv, Abstract) }
-  | EXTERN var_id=located(identifier) COLON t_scheme=located(type_scheme) { DeclareExtern(var_id, t_scheme) }
-  | v=vdefinition { DefineValue(v) }
-
-type_constructor:
-  | IDENT { TCon($1) }
-
-type_vars:
-  | angles(separated_nonempty_list(COMMA, located(type_var))) { $1 }
-  | { [] }
-
-type_var:
-  | TYPE_VAR  { TId($1) }
-
-tdefinition :
-  | sumtype     { DefineSumType($1)     }
-  | recordtype  { DefineRecordType($1)  }
-
-sumtype:
-  | PIPE? l=separated_nonempty_list(PIPE, sumtype_hints) { l }
-
-sumtype_hints :
-  | constr_id=located(constructor) s=parens(separated_nonempty_list(COMMA, located(typeO))) { (constr_id, s) }
-  | constr_id=located(constructor)  { (constr_id, []) }
-
-recordtype:
-  | r = brackets(separated_nonempty_list(COMMA, record_element))  { r }
-
-record_element:
-  | label_id = located(label) COLON t=located(typeO)  { (label_id, t) }
-
-constructor:
-  | CONSTR_IDENT { KId($1)  }
-
-label:
-  | IDENT { LId($1) }
-
-vdefinition :
-  | LET var_id=located(identifier) v=valueListe EQUAL e=located(expr) { SimpleValue(var_id, v, e) }
-  | FUN separated_nonempty_list(AND, fundef) { RecFunctions($2) }
-
-vdefLocale :
-  | LET var_id=located(identifier) v=valueListe EQUAL e=located(expr) %prec defLocale { SimpleValue(var_id, v, e) }
-  | FUN separated_nonempty_list(AND, fundef) { RecFunctions($2) }
-
-valueListe :
-  | COLON t_scheme=located(type_scheme) { Some t_scheme }
-  | { None }
-
-fundef :
-  | v=valueListe var_id=located(identifier) p=located(pattern_or) EQUAL e=located(expr) %prec funConf { (var_id, v, FunctionDefinition(p, e)) }
-
-typeO :
-  | type_constructor type_hint { TyCon($1, (fun o -> match o with Some x -> x | None -> []) $2) }
-  | t1=located(typeO) ARROW t2=located(typeO) { TyArrow(t1, t2) }
-  | typeOvar { $1 }
-  | t=parens(typeO) { t }
-
-typeOvar:
-  | type_var { TyVar ($1) }
-
-type_scheme :
-  | brackets(separated_nonempty_list(COLON, located(type_var))) located(typeO) { ForallTy ($1, $2)}
-  | located(typeO) { ForallTy ([], $1)}
-
-expr :
-  | located(literal)  { Literal($1) }
-  | located(identifier) type_hint { Variable($1, $2)}
-  | located(constructor) type_hint{Tagged($1, $2, [])}
-  | located(constructor) type_hint parens(separated_nonempty_list(COMMA, located(expr))) { Tagged($1, $2, $3)}
-  | LPAREN RPAREN { Tuple([]) }
-  | LPAREN e=located(expr) COMMA lexpr=separated_nonempty_list(COMMA, located(expr)) RPAREN { Tuple(e :: lexpr) }
-  | brackets(separated_nonempty_list(COMMA, e_record)) type_hint { Record($1, $2)}
-  | located(expr) DOT located(label) type_hint { Field($1, $3, $4) }
-  | e=located(expr) SEMICOLON e2=located(expr) { Sequence([e ; e2]) }
-  | v=vdefLocale SEMICOLON e=located(expr) { Define(v, e) }
-  | BACKSLASH p=located(pattern_or) ARROW e=located(expr) { Fun(FunctionDefinition(p, e)) }
-  | e1=located(expr) e2=located(expr) { Apply (e1, e2) }
-  | e1=located(expr) bp=binop e2=located(expr) { Apply(Position.unknown_pos (Apply(Position.unknown_pos(Variable(Position.unknown_pos bp, None)), e1)), e2) }
-  | MATCH e=parens(located(expr)) LBRACKET PIPE? b=separated_nonempty_list(PIPE, located(branch)) RBRACKET { Case(e, b) }
-  | IF e1=parens(located(expr)) THEN e2=brackets(located(expr)) { IfThenElse(e1, e2, Position.unknown_pos (Tuple [])) } // Le 2e argument est un tuple car un if sans else retourne un unit
-  | IF e1=parens(located(expr)) THEN e2=brackets(located(expr)) ELSE e3=brackets(located(expr)) { IfThenElse(e1, e2, e3) }
-  | REF e=located(expr) { Ref(e) }
-  | e1=located(expr) AFFECT e2=located(expr) { Assign(e1, e2) }
-  | EXCLAM e=located(expr) { Read(e) }
-  | WHILE e1=parens(located(expr)) e2=brackets(located(expr)) { While(e1, e2) }
-  | DO e1=brackets(located(expr)) UNTIL e2=parens(located(expr)) { While(e2, e1) }
-  | FOR var_id=located(identifier) FROM e1=parens(located(expr)) TO e2=parens(located(expr)) e3=brackets(located(expr)) { For(var_id, e1, e2, e3) }
-  | e=parens(expr) { e }
-  | LPAREN e=located(expr) COLON t=located(typeO) RPAREN { TypeAnnotation(e, t) }
-
-branch :
-  | p=located(pattern_or) ARROW e=located(expr) { Branch(p, e) }
-
-pattern :
-  | located(identifier) { PVariable($1) }
-  | UNDERSCORE { PWildcard }
-(*| LPAREN RPAREN { PTuple([])}*)
-  | lp = parens(separated_list(COMMA, located(pattern_or))) { PTuple(lp) }
-  | p=located(pattern) COLON t=located(typeO) { PTypeAnnotation(p, t) }
-  | located(literal)  { PLiteral($1)}
-  | located(constructor) type_hint p_constr_list { PTaggedValue($1, $2, $3) }
-  | brackets(separated_nonempty_list(COMMA, p_record)) type_hint { PRecord($1, $2) }
-(*| p1=located(pattern_or) PIPE p2=located(pattern_or) { POr([p1; p2]) }
-  | p1=located(pattern_or) AMPERSAND p2=located(pattern_or) { PAnd([p1; p2]) }*)
-
-pattern_or:
-  | separated_nonempty_list(PIPE, pattern_and) { (fun l -> match l with [t] -> t | _ -> POr(List.map (Position.with_poss $startpos $endpos) l)) $1 }
-
-pattern_and:
-  | separated_nonempty_list(AMPERSAND, pattern) { (fun l -> match l with [t] -> t | _ -> PAnd(List.map (Position.with_poss $startpos $endpos) l)) $1 }
+(**
+  Règles,très simples/minimales qui sont utilisées dans la suite
+*)
 
 
 literal:
@@ -174,24 +63,27 @@ literal:
   | STRING  { LString($1) }
   | CHAR    { LChar($1)   }
 
-type_hint:
-  | angles(separated_list(COMMA, located(typeO))) { Some($1)  }
-  | { None }
+type_var:
+  | TYPE_VAR  { TId($1) }
 
-p_constr_list:
-  | parens(separated_nonempty_list(COMMA, located(pattern_or))) { $1 }
-  | { [] }
+constructor:
+  | CONSTR_IDENT { KId($1)  }
+
+type_constructor:
+  | IDENT { TCon($1) }
+
+label:
+  | IDENT { LId($1) }
 
 identifier:
   | IDENT { Id($1) }
 
-e_record:
-  | located(label) EQUAL located(expr)  { ($1, $3) }
 
-p_record:
-  | located(label) EQUAL located(pattern_or) { ($1, $3)  }
+(**
+  Règles permettant la reconnaissance d'opérateurs binaires
+*)
 
-(** À utiliser pour les opérateurs binaires sur les expressions.
+
 var_binop(X):
   | located(X)  { Variable($1, None) }
 
@@ -208,38 +100,214 @@ binop_lor:
 
 binop_land:
   | LAND  { Id("`&&`") }
-*)
-binop :
-  | PLUS      { Id("`+`") }
-  | MINUS     { Id("`-`") }
-  | STAR      { Id("`*`") }
-  | SLASH     { Id("`/`") }
-  | LAND      { Id("`&&`") }
-  | LOR       { Id("`||`") }
+
+binop_cmp:
   | ISEQUAL   { Id("`=?`") }
   | ISLEQ     { Id("`<=?`") }
   | ISGEQ     { Id("`>=?`") }
   | ISLESS    { Id("`<?`") }
   | ISGREATER { Id("`>?`") }
 
+
+(**
+  Coeur du programme
+*)
+
+
+program :
+  | EOF { [] }
+  | located(definition) program  { ($1)::($2) }
+
+definition :
+  | TYPE tc=located(type_constructor) tv = type_vars EQUAL td=tdefinition { DefineType(tc, tv, td) }
+  | TYPE tc=located(type_constructor) tv = type_vars { DefineType(tc, tv, Abstract) }
+  | EXTERN var_id=located(identifier) COLON t_scheme=located(type_scheme) { DeclareExtern(var_id, t_scheme) }
+  | v=vdefinition { DefineValue(v) }
+
+vdefinition :
+  | LET var_id=located(identifier) v=valueListe EQUAL e=located(pre_expr) { SimpleValue(var_id, v, e) }
+  | FUN separated_nonempty_list(AND, fundef) { RecFunctions($2) }
+
+vdefLocale :
+  | LET var_id=located(identifier) v=valueListe EQUAL e=located(pre_expr) { SimpleValue(var_id, v, e) }
+  | FUN separated_nonempty_list(AND, fundef) { RecFunctions($2) }
+
+valueListe :
+  | COLON t_scheme=located(type_scheme) { Some t_scheme }
+  | { None }
+
+fundef :
+  | v=valueListe var_id=located(identifier) p=located(pattern_or) EQUAL e=located(expr_seq) { (var_id, v, FunctionDefinition(p, e)) }
+
+
+(**
+  Règles liées aux types
+*)
+
+
+(** Règles permettant les annotations et autres*)
+
+type0 :
+  | type_constructor type_hint { TyCon($1, (fun o -> match o with Some x -> x | None -> []) $2) }
+  | typeOvar { $1 }
+  | t=parens(typeO) { t }
+
+typeO :
+  | separated_nonempty_list(STAR, type0) { (fun l -> match l with [t] -> t | _ -> TyTuple(l |> List.map (Position.with_poss $startpos $endpos))) $1 }
+  | t1=located(typeO) ARROW t2=located(typeO) { TyArrow(t1, t2) }
+
+typeOvar:
+  | type_var { TyVar ($1) }
+
+type_scheme :
+  | hooks(separated_nonempty_list(COMMA, located(type_var))) located(typeO) { ForallTy ($1, $2)}
+  | located(typeO) { ForallTy ([], $1)}
+
+type_vars:
+  | angles(separated_nonempty_list(COMMA, located(type_var))) { $1 }
+  | { [] }
+
+type_hint:
+  | angles(separated_list(COMMA, located(typeO))) { Some($1)  }
+  | { None }
+
+(** Règles utilitaires à la définition de types *)
+
+sumtype_hints :
+  | constr_id=located(constructor) s=parens(separated_nonempty_list(COMMA, located(typeO))) { (constr_id, s) }
+  | constr_id=located(constructor)  { (constr_id, []) }
+
+record_element:
+  | label_id = located(label) COLON t=located(typeO)  { (label_id, t) }
+
+(** Règles concernant les définitions de types *)
+
+tdefinition :
+  | sumtype     { DefineSumType($1)     }
+  | recordtype  { DefineRecordType($1)  }
+
+sumtype:
+  | PIPE? l=separated_nonempty_list(PIPE, sumtype_hints) { l }
+
+recordtype:
+  | r = brackets(separated_nonempty_list(COMMA, record_element))  { r }
+
+
+(**
+  Règles liées aux expressions
+*)
+
+
+(* Règles utilitaires *)
+
+expr_ident_lit_rec:
+  | located(literal) { Literal($1)}
+  | brackets(separated_nonempty_list(COMMA, e_record)) type_hint { Record($1, $2)}
+  | located(identifier) type_hint { Variable($1, $2)}
+
+e_record:
+  | located(label) EQUAL located(expr_seq)  { ($1, $3) }
+
+expr :
+  | expr_ident_lit_rec { $1 }
+  | located(constructor) type_hint{Tagged($1, $2, [])}
+  | located(constructor) type_hint parens(separated_nonempty_list(COMMA, located(expr_seq))) { Tagged($1, $2, $3)}
+  | LPAREN RPAREN { Tuple([]) }
+  | LPAREN e=located(expr_seq) COMMA lexpr=separated_nonempty_list(COMMA, located(expr_seq)) RPAREN { Tuple(e :: lexpr) }
+  | located(expr_ident_lit_rec) DOT located(label) type_hint { Field($1, $3, $4) }
+  | BACKSLASH p=located(pattern_or) ARROW e=located(expr_seq) { Fun(FunctionDefinition(p, e)) }
+  | MATCH e=parens(located(expr_seq)) LBRACKET PIPE? b=separated_nonempty_list(PIPE, located(branch)) RBRACKET { Case(e, b) }
+  | IF e1=parens(located(expr_seq)) THEN e2=brackets(located(expr_seq)) { IfThenElse(e1, e2, Position.unknown_pos (Tuple [])) } // Le 2e argument est un tuple car un if sans else retourne un unit
+  | IF e1=parens(located(expr_seq)) THEN e2=brackets(located(expr_seq)) ELSE e3=brackets(located(expr_seq)) { IfThenElse(e1, e2, e3) }
+  | REF e=located(expr_app) { Ref(e) }
+  | EXCLAM e=located(expr) { Read(e) }
+  | WHILE e1=parens(located(expr_seq)) e2=brackets(located(expr_seq)) { While(e1, e2) }
+  | DO e1=brackets(located(expr_seq)) UNTIL e2=parens(located(expr_seq)) { Sequence([e1; Position.unknown_pos (While(e2, e1))]) }
+  | FOR var_id=located(identifier) FROM e1=parens(located(expr_seq)) TO e2=parens(located(expr_seq)) e3=brackets(located(expr_seq)) { For(var_id, e1, e2, e3) }
+  | e=parens(expr_seq) { e }
+  | LPAREN e=located(expr_seq) COLON t=located(typeO) RPAREN { TypeAnnotation(e, t) }
+
+(**
+  Règles permettant de définir les priorités opératoires / de règles dans les expressions
+*)
+
+pre_expr:
+  | v=vdefLocale SEMICOLON e=located(pre_expr) { Define(v, e) }
+  | expr_seq { $1 }
+
+expr_app:
+  | expr { $1 }
+  | located(expr_app) located(expr) { Apply($1, $2) }
+
+expr_ss:
+  | expr_app { $1 }
+  | located(expr_ss) located(var_binop(binop_ss)) located(expr_app)  { Apply(Position.unknown_pos(Apply($2, $1)), $3)}
+
+expr_pm:
+  | expr_ss { $1 }
+  | located(expr_pm) located(var_binop(binop_pm)) located(expr_ss)  { Apply(Position.unknown_pos(Apply($2, $1)), $3)}
+
+expr_cmp:
+  | expr_pm { $1 }
+  | located(expr_pm) located(var_binop(binop_cmp)) located(expr_pm) { Apply(Position.unknown_pos(Apply($2, $1)), $3)}
+
+expr_and:
+  | expr_cmp { $1 }
+  | located(expr_and) located(var_binop(binop_land)) located(expr_cmp) { Apply(Position.unknown_pos(Apply($2, $1)), $3)}
+
+expr_or:
+  | expr_and { $1 }
+  | located(expr_or) located(var_binop(binop_lor)) located(expr_and) { Apply(Position.unknown_pos(Apply($2, $1)), $3)}
+
+expr_assign:
+  | expr_or { $1 }
+  | located(expr_or) AFFECT located(expr_or) { Assign($1, $3)}
+
+expr_seq:
+  | expr_assign { $1 }
+  | located(expr_assign) SEMICOLON located(expr_seq) { Sequence([$1; $3]) }
+
+
+(**
+  Règles liées aux patterns
+*)
+
+
+branch :
+  | p=located(pattern_or) ARROW e=located(expr) { Branch(p, e) }
+
+(**
+ Traitement des priorité d'opérations logiques sur les patterns
+ la fonction anonyme permet de ne locate que si l'un des constructeur POr/PAnd est nécessaire
+ et ainsi d'éviter des parenthèses inutiles*)
+
+pattern_or:
+  | separated_nonempty_list(PIPE, pattern_and) { (fun l -> match l with [t] -> t | _ -> POr(List.map (Position.with_poss $startpos $endpos) l)) $1 }
+
+pattern_and:
+  | separated_nonempty_list(AMPERSAND, pattern) { (fun l -> match l with [t] -> t | _ -> PAnd(List.map (Position.with_poss $startpos $endpos) l)) $1 }
+
+(* Règles utilitaires de pattern *)
+
+p_constr_list:
+  | parens(separated_nonempty_list(COMMA, located(pattern_or))) { $1 }
+  | { [] }
+
+p_record:
+  | located(label) EQUAL located(pattern_or) { ($1, $3)  }
+
+pattern :
+  | located(identifier) { PVariable($1) }
+  | UNDERSCORE { PWildcard }
+  | lp = parens(separated_list(COMMA, located(pattern_or))) { PTuple(lp) }
+  | p=located(pattern) COLON t=located(typeO) { PTypeAnnotation(p, t) }
+  | located(literal)  { PLiteral($1)}
+  | located(constructor) type_hint p_constr_list { PTaggedValue($1, $2, $3) }
+  | brackets(separated_nonempty_list(COMMA, p_record)) type_hint { PRecord($1, $2) }
+
+
 %inline located(X): x=X {
   Position.with_poss $startpos $endpos x
 }
 
-// 1 + 2 -> Apply (Apply (Variable(Id "'+'"), Literal(Lint 1)), Literal(Lint 2)
-(* menhir --explain src/hopix/hopixParser.mly *)
 
-(*
-
-math_expr:
-  | term
-  | term P/M math_expr
-
-term:
-  | facteur
-  | facteur S/S term
-
-facteur:
-  | LPAREN math_expr RPAREN
-  | literal
-*)
