@@ -20,29 +20,10 @@
 %token EQUAL EXCLAM BACKSLASH COLON SEMICOLON AFFECT ARROW LPAREN RPAREN COMMA LANGLE
 %token RANGLE LBRACKET RBRACKET AMPERSAND PIPE LHOOK RHOOK DOT UNDERSCORE
 
+(* Priorités *)
 
 %right ARROW
 %left COLON
-
-(*
-%right SEMICOLON
-%left AFFECT
-%left EXCLAM
-
-%left LPAREN
-
-%left LOR
-%left LAND
-%left ISEQUAL ISLEQ ISGEQ ISLESS ISGREATER
-
-%left PLUS MINUS
-%left STAR SLASH
-
-%left PIPE
-%left AMPERSAND
-
-%left funConf
-*)
 
 %start<HopixAST.t> program
 %%
@@ -122,22 +103,18 @@ definition :
   | TYPE tc=located(type_constructor) tv = type_vars EQUAL td=tdefinition { DefineType(tc, tv, td) }
   | TYPE tc=located(type_constructor) tv = type_vars { DefineType(tc, tv, Abstract) }
   | EXTERN var_id=located(identifier) COLON t_scheme=located(type_scheme) { DeclareExtern(var_id, t_scheme) }
-  | v=vdefinition { DefineValue(v) }
+  | v=vdefinition(pre_expr) { DefineValue(v) }
 
-vdefinition :
-  | LET var_id=located(identifier) v=valueListe EQUAL e=located(pre_expr) { SimpleValue(var_id, v, e) }
-  | FUN separated_nonempty_list(AND, fundef) { RecFunctions($2) }
-
-vdefLocale :
-  | LET var_id=located(identifier) v=valueListe EQUAL e=located(pre_expr) { SimpleValue(var_id, v, e) }
-  | FUN separated_nonempty_list(AND, fundef) { RecFunctions($2) }
+vdefinition(X) :
+  | LET var_id=located(identifier) v=valueListe EQUAL e=located(X) { SimpleValue(var_id, v, e) }
+  | FUN separated_nonempty_list(AND, fundef(X)) { RecFunctions($2) }
 
 valueListe :
   | COLON t_scheme=located(type_scheme) { Some t_scheme }
   | { None }
 
-fundef :
-  | v=valueListe var_id=located(identifier) p=located(pattern_or) EQUAL e=located(expr_seq) { (var_id, v, FunctionDefinition(p, e)) }
+fundef(X) :
+  | v=valueListe var_id=located(identifier) p=located(pattern_or) EQUAL e=located(X) { (var_id, v, FunctionDefinition(p, e)) }
 
 
 (**
@@ -148,7 +125,7 @@ fundef :
 (** Règles permettant les annotations et autres*)
 
 type0 :
-  | type_constructor type_con_hint { TyCon($1, (fun o -> match o with Some x -> x | None -> []) $2) }
+  | type_constructor type_con_hint { TyCon($1, $2) }
   | typeOvar { $1 }
   | t=parens(typeO) { t }
 
@@ -172,8 +149,8 @@ type_hint:
   | { None }
 
 type_con_hint:
-  | angles(separated_nonempty_list(COMMA, located(typeO))) { Some($1)  }
-  | { None }
+  | angles(separated_nonempty_list(COMMA, located(typeO))) { $1 }
+  | { [] }
 
 
 (** Règles utilitaires à la définition de types *)
@@ -229,17 +206,17 @@ expr :
   | DO e1=brackets(located(expr_seq)) UNTIL e2=parens(located(expr_seq)) { Sequence([e1; Position.unknown_pos (While(e2, e1))]) }
   | FOR var_id=located(identifier) FROM e1=parens(located(expr_seq)) TO e2=parens(located(expr_seq)) e3=brackets(located(expr_seq)) { For(var_id, e1, e2, e3) }
   | e=parens(pre_expr) { e }
-  | LPAREN e=located(expr_seq) COLON t=located(typeO) RPAREN { TypeAnnotation(e, t) }
+  | LPAREN e=located(pre_expr) COLON t=located(typeO) RPAREN { TypeAnnotation(e, t) }
 
 (**
   Règles permettant de définir les priorités opératoires / de règles dans les expressions
 *)
 
 pre_expr:
-  | v=vdefLocale SEMICOLON e=located(pre_expr) { Define(v, e) }
+  | v=vdefinition(expr_assign) SEMICOLON e=located(pre_expr) { Define(v, e) }
   | BACKSLASH p=located(pattern_or) ARROW e=located(pre_expr) { Fun(FunctionDefinition(p, e)) }
   | expr_seq { $1 }
-(*  | pre_expr2 { $1 }
+(*| pre_expr2 { $1 }
 
 pre_expr2:*)
 
@@ -250,10 +227,10 @@ expr_app:
 
 expr_preapp:
   | expr_app { $1 }
-  | REF located(expr_app) { Ref($2) }
+  | REF located(expr) { Ref($2) }
 
 expr_ss:
-  | expr_app { $1 }
+  | expr_preapp { $1 }
   | located(expr_ss) located(var_binop(binop_ss)) located(expr_preapp)  { Apply(Position.unknown_pos(Apply($2, $1)), $3)}
 
 expr_pm:
@@ -287,7 +264,7 @@ expr_seq:
 
 
 branch :
-  | p=located(pattern_or) ARROW e=located(expr) { Branch(p, e) }
+  | p=located(pattern_or) ARROW e=located(pre_expr) { Branch(p, e) }
 
 (**
  Traitement des priorité d'opérations logiques sur les patterns

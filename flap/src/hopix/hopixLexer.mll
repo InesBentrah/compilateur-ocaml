@@ -88,14 +88,14 @@ rule token = parse
   | '>'             { RANGLE                      }
   | '{'             { LBRACKET                    }
   | '}'             { RBRACKET                    }
-  | '&'             { AMPERSAND                   } 
+  | '&'             { AMPERSAND                   }
   | '|'             { PIPE                        }
   | '['             { LHOOK                       }
   | ']'             { RHOOK                       }
   | '.'             { DOT                         }
   | '_'             { UNDERSCORE                  }
   (* Syntax *)
-  | integer as _int { try INT (Int64.of_string _int) with Failure _ -> error lexbuf "Integer literal too large."    }
+  | integer as _int { try INT (Int64.of_string _int) with Failure _ -> error lexbuf "Integer literal too large." }
   | '"'             { read_string (Buffer.create 10) lexbuf }
   (* Si un char est écrit de façon civilisée *)
   | '\'' printable '\'' as _char { CHAR (_char.[1]) }
@@ -111,9 +111,9 @@ rule token = parse
   | "'\\t'"   { CHAR ('\t')}
   | "'\\''"   { CHAR ('\'')}
   (* la suite *)
-  | something_id as _ident { IDENT (_ident)       }
-  | constr_id as _constr_id { CONSTR_IDENT (_constr_id) }
-  | type_variable as _type_var { TYPE_VAR (_type_var) }
+  | something_id as _ident      { IDENT (_ident)            }
+  | constr_id as _constr_id     { CONSTR_IDENT (_constr_id) }
+  | type_variable as _type_var  { TYPE_VAR (_type_var)      }
   (** Lexing error. *)
   | _               { error lexbuf "unexpected character." }
 and read_string buf = parse
@@ -134,7 +134,6 @@ and read_string buf = parse
 and ignore_comment depth = parse
   (* Saves how deep we are in a comment, and continues until we finally get out*)
   | "*}"            { if depth = 0 then token lexbuf else ignore_comment (depth - 1) lexbuf }
-  (*| "*}"            { token lexbuf }*)
   | "{*"            { ignore_comment (depth + 1) lexbuf }
   | eof             { error lexbuf "comment not closed." }
   | _               { ignore_comment depth lexbuf }
