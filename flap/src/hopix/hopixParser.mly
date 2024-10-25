@@ -44,6 +44,8 @@
 %left funConf
 *)
 
+%left SHIFT
+
 %start<HopixAST.t> program
 %%
 
@@ -215,16 +217,15 @@ expr :
   | LPAREN RPAREN { Tuple([]) }
   | LPAREN e=located(expr_seq) COMMA lexpr=separated_nonempty_list(COMMA, located(expr_seq)) RPAREN { Tuple(e :: lexpr) }
   | located(expr_ident_lit_rec) DOT located(label) type_hint { Field($1, $3, $4) }
-  | BACKSLASH p=located(pattern_or) ARROW e=located(expr_seq) { Fun(FunctionDefinition(p, e)) }
   | MATCH e=parens(located(expr_seq)) LBRACKET PIPE? b=separated_nonempty_list(PIPE, located(branch)) RBRACKET { Case(e, b) }
   | IF e1=parens(located(expr_seq)) THEN e2=brackets(located(expr_seq)) { IfThenElse(e1, e2, Position.unknown_pos (Tuple [])) } // Le 2e argument est un tuple car un if sans else retourne un unit
   | IF e1=parens(located(expr_seq)) THEN e2=brackets(located(expr_seq)) ELSE e3=brackets(located(expr_seq)) { IfThenElse(e1, e2, e3) }
-  | REF e=located(expr_app) { Ref(e) }
+  | REF e=located(expr_app) %prec SHIFT { Ref(e) }
   | EXCLAM e=located(expr) { Read(e) }
   | WHILE e1=parens(located(expr_seq)) e2=brackets(located(expr_seq)) { While(e1, e2) }
   | DO e1=brackets(located(expr_seq)) UNTIL e2=parens(located(expr_seq)) { Sequence([e1; Position.unknown_pos (While(e2, e1))]) }
   | FOR var_id=located(identifier) FROM e1=parens(located(expr_seq)) TO e2=parens(located(expr_seq)) e3=brackets(located(expr_seq)) { For(var_id, e1, e2, e3) }
-  | e=parens(expr_seq) { e }
+  | e=parens(pre_expr) { e }
   | LPAREN e=located(expr_seq) COLON t=located(typeO) RPAREN { TypeAnnotation(e, t) }
 
 (**
@@ -233,7 +234,12 @@ expr :
 
 pre_expr:
   | v=vdefLocale SEMICOLON e=located(pre_expr) { Define(v, e) }
+  | BACKSLASH p=located(pattern_or) ARROW e=located(pre_expr) { Fun(FunctionDefinition(p, e)) }
   | expr_seq { $1 }
+(*  | pre_expr2 { $1 }
+
+pre_expr2:*)
+
 
 expr_app:
   | expr { $1 }
@@ -299,7 +305,7 @@ p_record:
 pattern :
   | located(identifier) { PVariable($1) }
   | UNDERSCORE { PWildcard }
-  | lp = parens(separated_list(COMMA, located(pattern_or))) { PTuple(lp) }
+  | parens(separated_nonempty_list(COMMA, pattern_or)) { (fun l -> match l with [t] -> t | _ -> PTuple(List.map (Position.with_poss $startpos $endpos) l)) $1 }
   | p=located(pattern) COLON t=located(typeO) { PTypeAnnotation(p, t) }
   | located(literal)  { PLiteral($1)}
   | located(constructor) type_hint p_constr_list { PTaggedValue($1, $2, $3) }
@@ -309,5 +315,7 @@ pattern :
 %inline located(X): x=X {
   Position.with_poss $startpos $endpos x
 }
+
+// menhir --explain src/hopix/hopixParser.mly
 
 
