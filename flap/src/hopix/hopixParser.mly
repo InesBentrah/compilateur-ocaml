@@ -44,8 +44,6 @@
 %left funConf
 *)
 
-%left SHIFT
-
 %start<HopixAST.t> program
 %%
 
@@ -150,7 +148,7 @@ fundef :
 (** Règles permettant les annotations et autres*)
 
 type0 :
-  | type_constructor type_hint { TyCon($1, (fun o -> match o with Some x -> x | None -> []) $2) }
+  | type_constructor type_con_hint { TyCon($1, (fun o -> match o with Some x -> x | None -> []) $2) }
   | typeOvar { $1 }
   | t=parens(typeO) { t }
 
@@ -172,6 +170,11 @@ type_vars:
 type_hint:
   | angles(separated_list(COMMA, located(typeO))) { Some($1)  }
   | { None }
+
+type_con_hint:
+  | angles(separated_nonempty_list(COMMA, located(typeO))) { Some($1)  }
+  | { None }
+
 
 (** Règles utilitaires à la définition de types *)
 
@@ -220,7 +223,7 @@ expr :
   | MATCH e=parens(located(expr_seq)) LBRACKET PIPE? b=separated_nonempty_list(PIPE, located(branch)) RBRACKET { Case(e, b) }
   | IF e1=parens(located(expr_seq)) THEN e2=brackets(located(expr_seq)) { IfThenElse(e1, e2, Position.unknown_pos (Tuple [])) } // Le 2e argument est un tuple car un if sans else retourne un unit
   | IF e1=parens(located(expr_seq)) THEN e2=brackets(located(expr_seq)) ELSE e3=brackets(located(expr_seq)) { IfThenElse(e1, e2, e3) }
-  | REF e=located(expr_app) %prec SHIFT { Ref(e) }
+(*| REF e=located(expr_app) { Ref(e) }*)
   | EXCLAM e=located(expr) { Read(e) }
   | WHILE e1=parens(located(expr_seq)) e2=brackets(located(expr_seq)) { While(e1, e2) }
   | DO e1=brackets(located(expr_seq)) UNTIL e2=parens(located(expr_seq)) { Sequence([e1; Position.unknown_pos (While(e2, e1))]) }
@@ -245,9 +248,13 @@ expr_app:
   | expr { $1 }
   | located(expr_app) located(expr) { Apply($1, $2) }
 
+expr_preapp:
+  | expr_app { $1 }
+  | REF located(expr_app) { Ref($2) }
+
 expr_ss:
   | expr_app { $1 }
-  | located(expr_ss) located(var_binop(binop_ss)) located(expr_app)  { Apply(Position.unknown_pos(Apply($2, $1)), $3)}
+  | located(expr_ss) located(var_binop(binop_ss)) located(expr_preapp)  { Apply(Position.unknown_pos(Apply($2, $1)), $3)}
 
 expr_pm:
   | expr_ss { $1 }
