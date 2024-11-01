@@ -12,6 +12,7 @@ rule token = parse
 | number as i     { INT (int_of_string i) }
 | identifier as s { ID s }
 | "+"             { PLUS }
+| "*"             { STAR }
 | _ as c {
   failwith (Printf.sprintf "Invalid character: %c\n" c)
 }
