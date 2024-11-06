@@ -22,7 +22,19 @@ let matcher t : matcher =
   match t.Test.expectation with
   | Test.Regex re_s ->
      let re = Re.(Pcre.re ~flags:[`MULTILINE] re_s |> compile) in
-     fun s -> if Re.execp re s then None else Some Report.Render.nothing
+     let s =
+       Printf.sprintf "Could not match the regular expression \"%s\""
+         (String.escaped re_s)
+     in
+     let doc = Report.Render.make
+                 ~text:(fun () -> PPrint.string s)
+                 ~html:(fun () ->
+                   let open Pure_html in
+                   HTML.null [
+                       txt "Could not match regular expression.";
+                       HTML.pre [] [txt "%s" String.(escaped re_s)]]) () in
+     fun s ->
+     if Re.execp re s then None else Some doc
   | Test.Expect { filename; } ->
      let expected_contents = Filename.concat t.Test.directory filename
                              |> Utils.slurp_file in

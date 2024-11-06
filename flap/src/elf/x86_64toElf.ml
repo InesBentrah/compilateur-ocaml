@@ -14,10 +14,9 @@ let find_file_in_sites filename =
             if Sys.file_exists full then Some full else None
           ) Sites.Sites.runtime with
   | Some r -> r
-  | None -> Error.global_error "internal" ("Could not find file " ^ filename)
-
-let runtime_directory () =
-  Sites.Sites.runtime
+  | None ->
+     Error.global_error "internal" ("Could not find file " ^ filename ^ " in "
+                                    ^ List.fold_left (^) "" Sites.Sites.runtime)
 
 let gcc ~src ~tgt =
   let runtime = find_file_in_sites "runtime.c" in

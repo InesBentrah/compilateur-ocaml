@@ -17,29 +17,7 @@ let find_flap () =
 let flap = ref ""
 
 let write_html filename contents =
-  let page =
-    (* Generate a complete HTML page. *)
-    let open Pure_html in
-    let open HTML in
-    let css = [
-        "https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css";
-        "https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.colors.min.css";
-      ]
-    in
-    html [lang "en"] [
-        head [] [
-            meta [charset "utf-8"];
-            meta [name "viewport";
-                  content "width=device-width, initial-scale=1"];
-            meta [name "color-scheme"; content "light dark"];
-            List.map (fun h -> link [rel "stylesheet"; href "%s" h])
-              css |> null;
-          ];
-        body [] [
-            main [class_ "container"] Report.[html_of contents];
-          ];
-    ]
-  in
+  let page = Report.html_of ~mode:`Full contents in
   let oc = open_out filename in
   output_string oc Pure_html.(to_string page);
   close_out oc
@@ -78,8 +56,8 @@ let () =
                                       | "none" -> only := `None
                                       | _ -> ()),
              " Only print test results matching";
-             (* "--html", Set_string html, *)
-             (* " Write test results to HTML file"; *)
+             "--html", Set_string html,
+             " Write test results to HTML file";
            ] @ Run.Configuration.command_line_options cfgr)
     (fun s -> files := s :: !files)
     usage;

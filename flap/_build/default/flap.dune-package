@@ -1,0 +1,9 @@
+(lang dune 3.16)
+(name flap)
+(sections (lib .) (lib_root ..) (bin ../../bin) (doc ../../doc/flap))
+(sites (runtime lib))
+(files
+ (lib (META dune-package opam))
+ (lib_root (flap/runtime/runtime.c))
+ (bin (flap flaptest))
+ (doc (README.md)))
