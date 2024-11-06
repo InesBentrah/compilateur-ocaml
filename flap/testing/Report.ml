@@ -32,8 +32,8 @@ module Error = struct
 
  let html_of { kind; details; } =
    let open Pure_html in
-   HTML.details [] [
-       HTML.summary [] [txt "%s" kind];
+   HTML.p [] [
+       HTML.h6 [] [txt "%s" kind];
        Option.fold ~none:HTML.(null []) ~some:Render.html_of details;
      ]
 end
@@ -55,14 +55,21 @@ module Status = struct
     let open Pure_html in
     let open HTML in
     fun s ->
-    let title, c, details =
+    let msg, css =
       match s with
-      | Ok -> "OK", "ok", null []
-      | Ko err -> "KO", "ko", Error.html_of err
-      | Error msg -> "Error", "error",
-                     pre [] [txt "%s" @@ Utils.PPrint.string_of msg]
+      | Ok -> "OK", "color: green"
+      | Ko _ -> "KO", "color: red"
+      | Error _ -> "Error", "color: red"
     in
-    p [class_ "status-%s" c] [h4 [] [txt "%s" title]; details]
+    div [style_ "font-weight: bold; %s" css] [txt "%s" msg]
+
+  let html_details_of =
+    let open Pure_html in
+    let open HTML in
+    function
+    | Ok -> txt "-"
+    | Ko err -> Error.html_of err
+    | Error msg -> pre [] [txt "%s" @@ Utils.PPrint.string_of msg]
 end
 
 module TestResult = struct
@@ -110,9 +117,15 @@ module TestResult = struct
   let html_of r =
     let open Pure_html in
     let open HTML in
-    section [] [
-        h3 [] [txt "%s" (full_name r)];
-        Status.html_of r.status;
+    tr [] [
+        td [] [Status.html_of r.status];
+        td [] [txt "%s" (full_name r)];
+        td [] [Status.html_details_of r.status];
+        td [] [
+            pre
+              [style_ "overflow-y:scroll; max-width: 400px;"]
+              [txt "%s" r.output]
+          ];
       ]
 
   let wrap_error ?(name = "") = function
@@ -207,25 +220,106 @@ let pp ?verbose ?(only = `All) r =
   |> concat
   |> prefix
 
-let html_of r =
+let js_code =
+{|
+const get = (tr, idx) => tr.children[idx].innerText;
+
+const comparer = (idx, asc) => (a, b) => ((v1, v2) =>
+    v1 !== '' && v2 !== '' && !isNaN(v1) && !isNaN(v2)
+      ? v1 - v2 : v1.toString().localeCompare(v2)
+    )(get(asc ? a : b, idx), get(asc ? b : a, idx));
+
+// do the work...
+addEventListener("DOMContentLoaded", () => {
+  document.querySelectorAll('#results th').forEach(
+ th => th.addEventListener('click', (() => {
+            const tbody = document.querySelector('#results tbody');
+            Array.from(tbody.querySelectorAll('tr'))
+                 .sort(comparer(Array.from(th.parentNode.children).indexOf(th),
+                                this.asc = !this.asc))
+                 .forEach(tr => tbody.appendChild(tr));
+          })))
+});
+|}
+
+let css_code = {| #results th { cursor: pointer; } |}
+
+let html_article_of r =
   let open Statistics in
   let open Pure_html in
   let open HTML in
   article [] [
-      h2 []
-        [
-          txt "[%s | %s %s (%s)] %.2f%% OK, %.2f%% KO%s (%d,%d,%d,%d)"
-            Utils.Unix.(string_of_tm r.time)
-            Utils.Sys.backend_type_s r.ocaml_version r.system
-            (ok_ratio r.stats)
-            (ko_ratio r.stats)
-            (if r.stats.err > 0
-             then Printf.sprintf ", %.2f%% ERROR" (err_ratio r.stats)
-             else "")
-            r.stats.ok r.stats.ko r.stats.err r.stats.total
+      h1 [] [txt "Test Results" ];
+      article [] [
+          table [] [
+              tbody [] [
+                  tr [] [
+                      th [] [txt "Date"];
+                      td [] [txt "%s" Utils.Unix.(string_of_tm r.time)];
+                    ];
+                  tr [] [
+                      th [] [txt "OCaml version"];
+                      td [] [txt "%s %s - %s"
+                               Utils.Sys.backend_type_s
+                               r.ocaml_version r.system];
+                    ];
+                  let make (name, proj) =
+                    tr [] [
+                        th [] [txt "%s" name];
+                        td [] [txt "%2.2f%% (%d/%d)"
+                                 (float_of_int (proj r)
+                                  /. float_of_int r.stats.total *. 100.0)
+                                 (proj r) r.stats.total];
+                      ]
+                  in
+                  null (List.map make ["OK tests", (fun r -> r.stats.ok);
+                                       "KO tests", (fun r -> r.stats.ko);
+                                       "ERROR tests", (fun r -> r.stats.err)]);
+                ];
+            ];
         ];
-      null @@ List.map TestResult.html_of r.results;
+      table [id "results"] [
+          thead [] [
+              tr [] [
+                  th [] [txt "Status"];
+                  th [] [txt "Test"];
+                  th [] [txt "Détails"];
+                  th [] [txt "Sortie"];
+                ];
+            ];
+          tbody [] [
+              null @@ List.map TestResult.html_of r.results;
+            ];
+        ]
     ]
+
+let html_full_page contents =
+  let open Pure_html in
+  let open HTML in
+  let css = [
+      "https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css";
+      "https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.colors.min.css";
+    ]
+  in
+  html [lang "en"] [
+      head [] [
+          meta [charset "utf-8"];
+          meta [name "viewport";
+                content "width=device-width, initial-scale=1"];
+          meta [name "color-scheme"; content "light dark"];
+          List.map (fun h -> link [rel "stylesheet"; href "%s" h])
+            css |> null;
+          script [defer] "%s" js_code;
+          style [] "%s" css_code;
+        ];
+      body [] [
+          main [class_ "container"] contents;
+        ];
+    ]
+
+let html_of ?(mode = `Full) r =
+  let art = html_article_of r in
+  match mode with `Full -> html_full_page [art] | `Article -> art
 
 let all_good r =
   r.stats.ok = r.stats.total
