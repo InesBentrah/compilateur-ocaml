@@ -318,8 +318,25 @@ let rec evaluate runtime ast =
                         E, M ⊢ dv ⇒ E', M'
 
 *)
-and definition runtime d =
-failwith "Students! This is your job!"
+and definition runtime d = match (value d) with
+  | DefineValue(vd) -> vdefinition runtime vd
+  | _ -> runtime (* On va pas s'embêter à interpréter des types *)
+
+and vdefinition runtime = function
+  | SimpleValue(i,_,e) ->
+      let (v,m) = expression' runtime.environment runtime.memory e in
+      {memory = m; environment = Environment.bind runtime.environment (value i) v}
+  | RecFunctions fdl ->
+    begin
+    let dummy i = VPrimitive(i, fun _ x -> x) in
+    let rec auxe env = function (* Ajoute tous les binds mutuellement recursifs, même *)
+      |  [] -> env   (* s'ils ont pas encore la bonne valeur, pour pas avoir d'erreur *)
+      | (Id(i),_,_)::q -> auxe (Environment.bind env (Id(i)) (dummy i)) q
+    in let rec aux env mem = function
+      | [] -> {memory = mem; environment = env}
+      | (i,_,f)::q -> let (v,m) = expression' env mem (Position.with_pos Position.dummy (Fun(f))) in
+      (aux (Environment.bind env (value i) v) m q) (* On ajoute les vrais binds 1 par 1 *)
+    in aux (auxe runtime.environment (List.map (fun (a,b,c) -> (value a, b, c)) fdl)) runtime.memory fdl end
 
 and expression' environment memory e =
   expression (position e) environment memory (value e)
@@ -331,80 +348,138 @@ and expression' environment memory e =
    and E = [runtime.environment], M = [runtime.memory].
 *)
 and expression _ environment memory = function
-  | Literal l -> (* X *)
-      litt l 
-  | Variable (i, tL) ->
-  | Tagged (cons, tL, expL) ->
-  | Record (labExpL, tL) -> 
-  | Field (exp, l, tL) -> (* X *)
-      let e = expression' environment memory exp in field environment memory e l
-  | Tuple expL -> (* X *)
-      tuples environment memory expL 
-  | Sequence expL ->
-  | Define (v, exp) ->
-  | Fun(FunctionDefinition(p, expr)) -> 
-      VCloture(environment, p, expr) 
-  | Apply (exp1, exp2) -> 
-      let e = expression' environment memory exp1 in app e exp2 environment memory
-  | Ref exp -> (* X *)
-      ref environment memory exp 
-  | Assign (exp1, exp2) -> 
-  | Read exp -> (* X *)
-      lire environment memory exp 
-  | Case (exp, bL) -> 
-      appCase environment memory exp bL
-  | IfThenElse (exp1, exp2, exp3) -> (* X *)
-      let e = expression' environment memory exp1 in condIf environment memory e exp2 exp3
-  | While (exp1, exp2) -> (* X *)
-      let e = expression' environment memory exp1 in condWhile environment memory e exp2
-  | For (i, exp1, exp2, exp3) -> 
-  | TypeAnnotation (exp, t) ->
-  | _ -> (* produire une erreur car pas une expression *)
+  | Literal l ->
+    (litt (value l), memory)
 
-and litt = 
+  | Variable (i, _) ->
+    (Environment.lookup (position i) (value i) environment, memory)
+
+  | Tagged (cons, _, []) -> (VTagged(value cons, []), memory)
+  | Tagged (cons, _, expL) ->
+    let (vl, mem) = eval_expL environment memory expL in
+    (VTagged(value cons, vl), mem)
+
+  | Record (labExpL, _) ->
+    let (labels, exprs) = List.split labExpL in
+    let (vl, mem) = eval_expL environment memory exprs in
+    (VRecord(List.combine (List.map value labels) vl), mem)
+
+  | Field (exp, l, _) -> field environment memory exp l
+
+  | Tuple [] -> (VUnit, memory)
+  | Tuple expL ->
+    let (vl, m) = eval_expL environment memory expL in
+    (VTuple(vl), m)
+
+  | Sequence expL ->
+    let (vl, m) = eval_expL environment memory expL in
+    let v = List.nth vl ((List.length vl) - 1) in (* garde que la dernière valeur *)
+    (v, m)
+
+  | Define (v, exp) ->
+    let r' = vdefinition {memory = memory; environment = environment} v in
+    expression' r'.environment r'.memory exp
+
+  | Fun(FunctionDefinition(p, expr)) ->
+    (VClosure(environment, p, expr), memory)
+
+  | Apply (exp1, exp2) ->
+    let (e1, m) = expression' environment memory exp1 in
+    let (e2, m') = expression' environment m exp2 in
+    app e1 e2 environment m'
+
+  | Ref exp -> ref environment memory exp
+
+  | Assign (exp1, exp2) -> failwith "TODO"
+
+  | Read exp -> lire environment memory exp
+
+  | Case (exp, bL) -> failwith "TODO"
+
+  | IfThenElse (exp1, exp2, exp3) ->
+    let (e1, m) = expression' environment memory exp1 in
+    condIf environment m e1 exp2 exp3
+
+  | While (exp1, exp2) -> failwith "TODO"
+      (*let e = expression' environment memory exp1 in condWhile environment memory e exp2*)
+  | For (i, exp1, exp2, exp3) -> failwith "TODO"
+  | TypeAnnotation (exp, _) -> expression' environment memory exp
+
+and litt =
   function
     | LInt i -> VInt i
     | LChar c -> VChar c
     | LString s -> VString s
 
+and eval_expL env mem el =
+  let rec aux e m = function
+    | [] -> []
+    | ex::q -> let (v,m') = expression' e m ex in (v,m')::(aux e m' q)
+  in let l = aux env mem el in
+  let (vl, ml) = List.split l in         (* séparation des valeurs & mémoires *)
+  let m = List.nth ml ((List.length ml) - 1) in  (* garde la dernière mémoire *)
+  (vl, m)
+
 and field environment memory exp l =
-  match exp with
-    | VRecord lvL -> List.assoc l.value lvL
+  let (v,m) = expression' environment memory exp in
+  match v with
+    | VRecord lvL -> (List.assoc (value l) lvL, m)
     | _ -> assert false
 
-and app exp1 exp2 environment memory = 
-  let e2 = expression' environment memory exp2 in
-  match e2 with
-    | VPrimitive (f, _) ->
-    | VClosure (environment, p, exp) ->
+and app exp1 exp2 environment memory = match exp1 with
+  | VPrimitive (_, f) -> (f memory exp2, memory)
+  | VClosure (_, p, exp) -> (* On ajoute les variables définies dans p à l'env *)
+    let env = trymatch environment p exp2 in
+    expression' env memory exp
+  | _ -> failwith "Ill-typed"
 
-and ref environment memory exp = 
-  let e = expression' environment memory exp in
-  VLocation(Memory.alloc memory e)
+and trymatch env pattern v = match (value pattern, v) with
+  (* Agrandit l'env en parcourant un pattern *)
+  | (PVariable i, _) -> Environment.bind env (value i) v
+  | (PWildcard, _) -> env
+  | (PTypeAnnotation(p, _), _) -> trymatch env p v
+  | (PLiteral lit, v) -> trymatchlit env lit v
+  | (PTaggedValue(cons,_,pl), v) -> failwith "TODO"
+  | (PRecord(lpl, _), v) -> failwith "TODO"
+  | (PTuple l, VTuple l') -> trymatchlist env l l'
+  | (POr(pl),_) -> failwith "TODO"
+  | (PAnd(pl),_) -> failwith "TODO"
+  | _ -> failwith "Not a match"
 
-and tuples environment memory expL = 
-  match expL with
-    | [] -> VUnit
-    | expL' -> VTuple(List.map (expression' environment memory) expL')
+and trymatchlist env pl vl = match (pl, vl) with
+  (* Agrandit l'env en parcourant une liste *)
+  | ([], []) -> env
+  | (p::q, v::w) -> trymatchlist (trymatch env p v) q w
+  | _ -> failwith "Not a match"
+
+and trymatchlit env lit v = match (value lit, v) with
+  | (LInt(l1), VInt(l2)) when l1 = l2 -> env
+  | (LString(l1), VString(l2)) when l1 = l2 -> env
+  | (LChar(l1), VChar(l2)) when l1 = l2 -> env
+  | _ -> failwith "Not a match"
+
+and ref environment memory exp =
+  let (e, m) = expression' environment memory exp in
+  (VLocation(Memory.allocate m Mint.one e), m)
 
 and lire environment memory exp =
-  let e = expression' environment memory exp in
+  let (e, m) = expression' environment memory exp in
   match value_as_location e with
-    | Some addr -> Memory.read (Memory.dereference memory addr)  
-    | None -> (* erreur ref inexistante *)
+    | Some addr -> (Memory.read (Memory.dereference memory addr) Mint.zero, m)
+    | None -> error [position exp] "ref does not exist" (* erreur ref inexistante *)
 
-and appCase environment memory exp bL = 
-  let e = expression' environment memory exp in
-
-and condIf environment memory exp1 exp2 exp3 = 
-  if value_as_bool eexp1 then expression' environment memory exp2
+and condIf environment memory exp1 exp2 exp3 =
+  if value_as_bool exp1 then expression' environment memory exp2
   else expression' environment memory exp3
+(*
+and appCase environment memory exp bL =
+  let e = expression' environment memory exp in
 
 and condWhile environment memory exp1 exp2 =
-  if value_as_bool exp1 then 
+  if value_as_bool exp1 then
     let e = expression' environment memory exp2 in expression pos environment memory e
   else VUnit
-
+*)
 (** This function returns the difference between two runtimes. *)
 and extract_observable runtime runtime' =
   let rec substract new_environment env env' =
