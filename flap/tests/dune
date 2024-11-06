@@ -1,7 +1,7 @@
 (rule
  (alias runtest)
  (deps
-   %{bin:flap} %{dep:../runtime/runtime.c}
+   (package flap)
    (glob_files_rec *.{test,expected})
    (glob_files 01-Parsing/*.hopix)
    (glob_files 02-Interpreter/*.hopix)

@@ -68,6 +68,6 @@ val pp :
 
 val make : TestResult.t list -> t
 
-val html_of : t -> Pure_html.node
+val html_of : ?mode:[`Full | `Article] -> t -> Pure_html.node
 
 val all_good : t -> bool
