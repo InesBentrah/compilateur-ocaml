@@ -322,21 +322,21 @@ and definition runtime d : runtime= match (value d) with
   | DefineValue(vd) -> vdefinition runtime vd
   | _ -> runtime (* On va pas s'embêter à interpréter des types *)
 
-and vdefinition runtime = function
+and vdefinition runtime vd = match vd with
   | SimpleValue(i,_,e) ->
       let v = expression' runtime.environment runtime.memory e in
       {memory = runtime.memory; environment = Environment.bind runtime.environment (value i) v}
   | RecFunctions fdl ->
-    begin
-    let dummy i = VPrimitive(i, fun _ x -> x) in
-    let rec auxe env = function (* Ajoute tous les binds mutuellement recursifs, même *)
-      |  [] -> env   (* s'ils ont pas encore la bonne valeur, pour pas avoir d'erreur *)
-      | (Id(i),_,_)::q -> auxe (Environment.bind env (Id(i)) (dummy i)) q
-    in let rec aux env mem = function
+    let rec aux env mem = function
       | [] -> {memory = mem; environment = env}
       | (i,_,f)::q -> let v = expression' env mem (Position.with_pos Position.dummy (Fun(f))) in
-      (aux (Environment.bind env (value i) v) mem q) (* On ajoute les vrais binds 1 par 1 *)
-    in aux (auxe runtime.environment (List.map (fun (a,b,c) -> (value a, b, c)) fdl)) runtime.memory fdl end
+      (aux (Environment.bind env (value i) v) mem q) (* On ajoute les binds 1 par 1 *)
+    in let r' = aux runtime.environment runtime.memory fdl
+    in ignore (List.map ( (* Mise à jour des binds pour contenir le bon environement *)
+      fun (i,_,_) -> match (Environment.lookup (position i) (value i) r'.environment) with
+        | VClosure(_, p, exp) -> Environment.update (position i) (value i) r'.environment (VClosure(r'.environment,p,exp))
+        | _ -> failwith "How ??"
+      ) fdl); r'
 
 and expression' environment memory e : value =
   expression (position e) environment memory (value e)
@@ -389,9 +389,9 @@ and expression _ environment memory = function
 
   | Ref exp -> ref environment memory exp
 
-  | Assign (exp1, exp2) -> 
-    let e1 = expression' environment memory exp1 in 
-    let e2 = expression' environment memory exp2 in 
+  | Assign (exp1, exp2) ->
+    let e1 = expression' environment memory exp1 in
+    let e2 = expression' environment memory exp2 in
     assign (position exp1) e1 e2 environment memory
 
   | Read exp -> lire environment memory exp
@@ -404,9 +404,9 @@ and expression _ environment memory = function
 
   | While (exp1, exp2) -> condWhile environment memory exp1 exp2
 
-  | For (i, exp1, exp2, exp3) -> 
-      let v1 = expression' environment memory exp1 in 
-      let v2 = expression' environment memory exp2 in 
+  | For (i, exp1, exp2, exp3) ->
+      let v1 = expression' environment memory exp1 in
+      let v2 = expression' environment memory exp2 in
       begin match (value_as_int v1, value_as_int v2) with
         | (Some b1, Some b2) -> forloop environment memory (value i) b1 b2 exp3
         | _ -> error [position exp1; position exp2] "need to be integers" end
@@ -431,10 +431,10 @@ and field environment memory exp l =
     | VRecord lvL -> List.assoc (value l) lvL
     | _ -> error [position exp] "cannot read field value of non-record object"
 
-and app pos exp1 exp2 environment memory = match exp1 with
+and app pos exp1 exp2 _ memory = match exp1 with
   | VPrimitive (_, f) -> f memory exp2
-  | VClosure (_, p, exp) -> (* On ajoute les variables définies dans p à l'env *)
-    begin match trymatch environment p exp2 with 
+  | VClosure (env, p, exp) -> (* On ajoute les variables définies dans p à l'env *)
+    begin match trymatch env p exp2 with
       | Some env' -> expression' env' memory exp
       | None -> error [pos] "pattern does not match given expression" end
     | _ -> error [pos] "cannot be applied"
@@ -447,28 +447,28 @@ and trymatch env pattern v : Environment.t option = match (value pattern, v) wit
   | (PLiteral lit, v) -> trymatchlit env lit v
   | (PTaggedValue(cons,_,pl), VTagged(cons', vl)) when (value cons) = cons'-> trymatchlist env pl vl
   | (PRecord(lpl, _), VRecord(lvl)) ->
-    let (labels, patterns) = List.split lpl in 
-    let (labels', values) = List.split lvl in 
-    begin match (List.map value labels = labels', trymatchlist env patterns values) with 
+    let (labels, patterns) = List.split lpl in
+    let (labels', values) = List.split lvl in
+    begin match (List.map value labels = labels', trymatchlist env patterns values) with
       | (true, Some env) -> Some env (* Il faut que les listes de labels soient les mêmes *)
       | _ -> None end (* Et que chaque pattern match l'expression associée *)
   | (PTuple l, VTuple l') -> trymatchlist env l l'
-  | (POr(p::q),v) -> (* le cas POr([]) est inclus en dessous *) 
-    begin match trymatch env p v with 
+  | (POr(p::q),v) -> (* le cas POr([]) est inclus en dessous *)
+    begin match trymatch env p v with
       | None -> trymatch env (unknown_pos (POr(q))) v (* Si pas de match, on passe au suivant *)
       | Some env' -> Some env' end
   | (PAnd([p]),v) -> trymatch env p v
   | (PAnd(p::q),v) ->
-    begin match trymatch env p v with 
-      | Some env' -> trymatch env' (unknown_pos (PAnd(q))) v 
+    begin match trymatch env p v with
+      | Some env' -> trymatch env' (unknown_pos (PAnd(q))) v
       | None -> None end (* Dès que ça ne match pas, on arrête *)
   | _ -> None (* p ne match pas v *)
 
 and trymatchlist env pl vl : Environment.t option = match (pl, vl) with
   (* Agrandit l'env en parcourant une liste *)
   | ([], []) -> Some env
-  | (p::q, v::w) -> 
-      begin match (trymatch env p v) with 
+  | (p::q, v::w) ->
+      begin match (trymatch env p v) with
       | Some env' -> trymatchlist env' q w
       | None -> None end
   | _ -> None (* pl ne match pas vl *)
@@ -504,7 +504,7 @@ and appCase env mem exp bL : value =
         | None -> aux q
   in aux bL
 
-and assign pos v1 v2 env mem : value = match value_as_location v1 with 
+and assign pos v1 v2 _ mem : value = match value_as_location v1 with
   | Some addr -> Memory.write (Memory.dereference mem addr) Mint.zero v2; v1
   | None -> error [pos] "cannot assign to something that is not a location"
 
@@ -515,13 +515,13 @@ and condWhile env mem exp1 exp2 =
     condWhile env mem exp1 exp2 end
   else VUnit
 
-and forloop env mem i start stop exp3 : value = 
-  let rec aux start stop = match (start, stop) with 
+and forloop env mem i start stop exp3 : value =
+  let rec aux start stop = match (start, stop) with
     | (n, m) when n > m -> VUnit
-    | _ -> let env' = Environment.bind env i (int_as_value start) in 
+    | _ -> let env' = Environment.bind env i (int_as_value start) in
             ignore (expression' env' mem exp3);
             aux (Int64.add start Mint.one) stop
-  in match (start,stop) with
+  in match (start,stop) with (* On met les bornes dans l'ordre *)
     | (n, m) when n > m -> aux m n
     | _ -> aux start stop
 
