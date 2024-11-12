@@ -1,3 +1,0 @@
-type closure<`env, `a, `b> =
-
-  Closure (`env, `env -> (`a -> `b))
