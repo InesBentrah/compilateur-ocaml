@@ -49,6 +49,21 @@
    - En cours : questions/réponses au sujet du jalon 1 et introduction à
      l'interprétation des programmes Hopix.
 * Cours 04 <2024-10-11>
-  Voir les [[file:cours-interpretation.pdf][transparents]].
+  Voir les transparents au sujet de
+  l'[[file:cours-interpretation.pdf][interprétation]].
 * Cours 05 <2024-10-18>
-  Suite des [[file:cours-interpretation.pdf][transparents]].
+  Suite des transparents sur
+  l'[[file:cours-interpretation.pdf][interprétation]].
+* Cours 06 <2024-10-25>
+** Cours : interprétation
+   Fin du cours concernant l'[[file:cours-interpretation.pdf][interprétation]].
+** Cours : typage
+   Début du cours concernant le [[file:cours-typage.pdf][typage]].
+** Jalon 2
+   Le jalon 2 a été distribué.
+* Cours 07 <2024-11-08>
+  Suite du cours concernant le [[file:cours-typage.pdf][typage]].
+* Cours 08 <2024-11-15>
+  Fin du cours concernant le [[file:cours-typage.pdf][typage]].
+
+  Début du cours concernant [[file:cours-blocs.pdf][HopixToHobix]].
