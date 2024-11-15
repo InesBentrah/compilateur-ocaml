@@ -1,4 +1,0 @@
-type token = EOF
-val menhir_begin_marker : int
-val xv_program : HopixAST.t
-val menhir_end_marker : int

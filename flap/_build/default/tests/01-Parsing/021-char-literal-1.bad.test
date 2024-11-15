@@ -1,8 +1,0 @@
-{
-    "source": "021-char-literal-1.bad.hopix",
-    "arguments" : ["-s", "hopix", "--verbose", "true", "--dry", "true",
-                   "--unsafe", "true", "--loc", "true"],
-    "exitcode": 1,
-    "expectation": ["Regex", "Error \\(during lexing\\)\n *unexpected character.$"],
-    "tags": ["parsing", "bad"]
-}
