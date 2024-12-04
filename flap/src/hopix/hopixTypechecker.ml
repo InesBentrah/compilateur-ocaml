@@ -85,12 +85,9 @@ and synth_pattern :
     let scheme = HopixTypes.lookup_type_scheme_of_constructor (Position.position cons) (Position.value cons) env in
     let type_list = List.map ty_to_aty tll in 
     let aty = HopixTypes.instantiate_type_scheme scheme type_list in
-    let tc, atyl = HopixTypes.destruct_constructed_type pos aty in
-    (*let tr = HopixTypes.destruct_function_type_maximally pos atyl |> snd in*)
-    let env', vl = List.fold_left (
-      fun (env, atyl) p -> let (t, e) = synth_pattern env p in (e, t::atyl)
-      ) (env, []) pl in
-    (ATyCon(tc, List.rev vl), env')
+    let tl, out = HopixTypes.destruct_function_type_maximally pos aty in
+    let env' = List.fold_left2 check_pattern env pl tl in 
+    (out, env')        
 
   | PRecord (lpl, None) -> failwith "TODO"
   | PRecord (lpl, Some tll) -> failwith "TODO"
@@ -106,19 +103,24 @@ let rec synth_expression :
   | Literal l -> synth_literal (Position.value l)
 
   | Variable(i, None) ->
-    begin try 
-      let Scheme(_, ty) = HopixTypes.lookup_type_scheme_of_identifier (Position.position i) (Position.value i) env
-      in ty
-    with (HopixTypes.Unbound(pos, Identifier (Id x))) ->
-      HopixTypes.type_error pos Printf.(sprintf "Unbound identifier `%s'." x) end
+    let Scheme(_, ty) = HopixTypes.lookup_type_scheme_of_identifier (Position.position i) (Position.value i) env
+    in ty
 
   | Variable (i, Some tll) -> 
     let scheme = HopixTypes.lookup_type_scheme_of_identifier (Position.position i) (Position.value i) env in
     let atyl = List.map ty_to_aty tll in 
     HopixTypes.instantiate_type_scheme scheme atyl
 
-  | Tagged (cons, None, el) -> failwith "TODO"
-  | Tagged (cons, Some ty, el) -> failwith "TODO"
+  | Tagged (cons, None, el) -> failwith "No tag hint"
+  | Tagged (cons, Some tll, el) -> 
+    let scheme = HopixTypes.lookup_type_scheme_of_constructor (Position.position cons) (Position.value cons) env in
+    let atyl = List.map ty_to_aty tll in
+    let applied = HopixTypes.instantiate_type_scheme scheme atyl in
+    (*let tl, out = HopixTypes.destruct_function_type_maximally pos applied in *)
+    (* (fun t -> let tin, tout = HopixTypes.destruct_function_type pos t in ) *)
+    (*ignore( List.map2 (check_expression env) el tl); out (* Pause problème si "el" n'a pas la bonne taille *) *)
+    synth_inner_tagged env el applied
+
 
   | Record (lel, _) -> failwith "TODO"
 
@@ -130,7 +132,7 @@ let rec synth_expression :
   | Sequence [] -> failwith "Should not happen"
   | Sequence el ->
       let revl = List.rev el in
-      revl |> List.tl |> List.map (fun e -> check_expression env e HopixTypes.hunit) |> (fun _ -> ());
+      revl |> List.tl |> List.map (fun e -> check_expression env e HopixTypes.hunit) |> ignore;
       revl |> List.hd |> synth_expression env
 
   | Define (vdef, e) ->
@@ -247,9 +249,23 @@ and is_correct_fundef :
     let env_ = check_pattern env' p tin in
     check_expression env_ e tout
 
+and synth_inner_tagged :
+  HopixTypes.typing_environment ->
+  HopixAST.expression Position.located list ->
+  HopixTypes.aty ->
+  HopixTypes.aty
+  = fun env ell t -> match ell with
+    | [] -> t 
+    | el::q -> let tin, tout = HopixTypes.destruct_function_type (Position.position el) t in 
+      check_expression env el tin; synth_inner_tagged env q tout
+
+
 let check_definition env = function
   | DefineValue vdef ->
-     check_value_definition env vdef
+    begin try
+      check_value_definition env vdef
+    with (HopixTypes.Unbound(pos, bind)) ->
+      HopixTypes.type_error pos Printf.(sprintf "Unbound %s." (HopixTypes.string_of_binding bind)) end
 
   | DefineType (t, ts, tdef) ->
      let ts = List.map Position.value ts in
