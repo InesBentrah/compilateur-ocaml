@@ -24,8 +24,19 @@ let rec check_equal_types pos ~expected ~given =
 
 let rec check_pattern_linearity
         : identifier list -> pattern Position.located -> identifier list
-  = fun vars Position.{ value; position; } ->
-  failwith "Students! This is your job!"
+  = fun vars Position.{ value; position; } -> match value with
+    | PVariable v -> 
+      if List.mem v.value vars 
+        then HopixTypes.type_error v.position (Printf.sprintf "The variable %s has already appeared in this pattern." (let Id i = v.value in i)) 
+        else v.value :: vars
+    | PWildcard -> vars
+    | PTypeAnnotation (p, t) -> check_pattern_linearity vars p
+    | PLiteral _ -> vars
+    | POr (pL) -> List.fold_left check_pattern_linearity vars pL
+    | PAnd (pL) -> List.fold_left check_pattern_linearity vars pL
+    | PTaggedValue (_, _, pL) -> List.fold_left check_pattern_linearity vars pL
+    | PRecord (lpL, _) -> List.fold_left (fun vars (_, p) -> check_pattern_linearity vars p) vars lpL
+    | PTuple (pL) -> List.fold_left check_pattern_linearity vars pL 
 
 (** Type-checking code *)
 
@@ -58,15 +69,17 @@ let rec check_pattern :
       HopixAST.pattern Position.located ->
       HopixTypes.aty ->
       HopixTypes.typing_environment
-  = fun env Position.({ value = p; position = pos; } as pat) expected -> match p with
+  = fun env Position.({ value = p; position = pos; } as pat) expected -> 
+    let _ = check_pattern_linearity [] pat in match p with
   | PWildcard -> env
   | PVariable v -> HopixTypes.bind_value (Position.value v) (HopixTypes.monomorphic_type_scheme expected) env
-  | PTuple pl -> let tl = HopixTypes.destruct_product_type pos expected in (* liste des types internes au tuple *)
-    List.fold_left2 check_pattern env pl tl (* vérification de typage correcte *)
-  | _ ->
-    let t, env' = synth_pattern env pat in
-    check_equal_types pos expected t;
-    env'
+  | PTuple pl as x -> 
+      let tl = HopixTypes.destruct_product_type pos expected in (* liste des types internes au tuple *)
+      List.fold_left2 check_pattern env pl tl (* vérification de typage correcte *)
+  | _ as x -> 
+      let t, env' = synth_pattern env pat in
+      check_equal_types pos expected t;
+      env'
 
 and synth_pattern :
       HopixTypes.typing_environment ->
@@ -80,7 +93,9 @@ and synth_pattern :
 
   | PLiteral l -> (synth_literal (Position.value l), env)
 
-  | PTaggedValue(cons, None, pl) -> failwith "TODO"
+  | PTaggedValue(_, None, _) ->
+    HopixTypes.type_error pos "Erreur : Pas de type trouvé"
+
   | PTaggedValue(cons, Some tll, pl) -> 
     let scheme = HopixTypes.lookup_type_scheme_of_constructor (Position.position cons) (Position.value cons) env in
     let type_list = List.map ty_to_aty tll in 
@@ -89,12 +104,32 @@ and synth_pattern :
     let env' = List.fold_left2 check_pattern env pl tl in 
     (out, env')        
 
-  | PRecord (lpl, None) -> failwith "TODO"
-  | PRecord (lpl, Some tll) -> failwith "TODO"
+  | PRecord (lpl, None) -> 
+    HopixTypes.type_error pos "Erreur : Pas de type trouvé"
+    
+  | PRecord (lpl, Some tll) -> 
+    let tll' = List.map (fun t -> HopixTypes.internalize_ty env t) tll in
+    
+    let label = fst (List.hd lpl) in
+    let type_cons, _, labels =
+      let (LId _) = label.value in HopixTypes.lookup_type_constructor_of_label label.position label.value env in
 
-  | PTuple (pl) -> failwith "TODO"
-  | _ -> failwith "TODO"
+    let env =
+      List.fold_left(
+        fun env (Position.{ position = label_pos; value = label_val }, pat) ->
+          let label_scheme = HopixTypes.lookup_type_scheme_of_label label_pos label_val env in
+          let inst = HopixTypes.instantiate_type_scheme label_scheme tll' in
+          let _, expected = HopixTypes.destruct_function_type label_pos inst in
+          
+          let given, env = synth_pattern env pat in
+          check_equal_types label_pos ~expected ~given;
+          env
+      ) env lpl
+    in ATyCon (type_cons, tll'), env
 
+  | PTuple (pl) -> failwith "TODO A"
+  | _ -> failwith "TODO B"
+  
 let rec synth_expression :
       HopixTypes.typing_environment ->
       HopixAST.expression Position.located ->
@@ -121,10 +156,49 @@ let rec synth_expression :
     (*ignore( List.map2 (check_expression env) el tl); out (* Pause problème si "el" n'a pas la bonne taille *) *)
     synth_inner_tagged env el applied
 
+  | Record (_, None) -> HopixTypes.type_error pos "Pas de types triuve."
+  
+  | Record (lel, Some tL) ->
+      let label = fst (List.hd lel) in
+      let type_cons, _, _ = 
+      try HopixTypes.lookup_type_constructor_of_label label.position label.value env 
+      with 
+        | HopixTypes.Unbound (pos, Label (LId s)) -> HopixTypes.type_error pos (Printf.sprintf "There is no type definition for label `%s'." s) in
 
-  | Record (lel, _) -> failwith "TODO"
+      let tL' = List.map (fun ty -> HopixTypes.internalize_ty env ty) tL in
 
-  | Field (e, l, _) -> failwith "TODO"
+      List.iter (
+        fun (Position.{ position = label_pos; value = label_val }, expr) ->
+          let scheme = HopixTypes.lookup_type_scheme_of_label label_pos label_val env in
+          let ty = HopixTypes.instantiate_type_scheme scheme tL' in (* problème de taille ou type au niveau de tL'*)
+          
+          let _, expected = HopixTypes.destruct_function_type label_pos ty in
+          let given = synth_expression env expr in
+          
+          check_equal_types label_pos ~expected ~given
+        ) lel;
+
+      ATyCon (type_cons, tL')
+
+  | Field (e, l, _) -> 
+    let expression_type = synth_expression env e in
+    begin 
+      match expression_type with
+      | ATyCon (_, tL) ->
+          let scheme =
+            try HopixTypes.lookup_type_scheme_of_label l.position l.value env
+            with
+            | HopixTypes.Unbound (pos, Label (LId s)) -> HopixTypes.type_error pos (Printf.sprintf "Unbound label `%s'." s) in
+
+          let ty =
+            try HopixTypes.instantiate_type_scheme scheme tL
+            with
+            | HopixTypes.InvalidInstantiation { expected; given } -> invalid_instantiation (Position.position e) expected given in
+
+          let _, expected = (HopixTypes.destruct_function_type l.position ty) in expected
+
+      | _ as y -> y
+    end
 
   | Tuple [] -> HopixTypes.hunit
   | Tuple el -> ATyTuple (List.map (synth_expression env) el)
