@@ -301,9 +301,11 @@ let evaluate runtime0 (ast : t) =
     match fv with
       | DFun f ->
          (try
+            let saved_lvariables = runtime.lvariables in
             let fdef = FIdMap.find f runtime.functions in
             let runtime = List.fold_left2 bind_local runtime fdef.formals vs in
-            block runtime fdef.body
+            let runtime = block runtime fdef.body in
+            { runtime with lvariables = saved_lvariables }
           with Not_found ->
             external_function runtime vs f
          )
