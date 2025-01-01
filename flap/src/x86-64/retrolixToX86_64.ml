@@ -501,36 +501,42 @@ module InstructionSelector : InstructionSelector =
   struct
     open T
 
-    let mov ~(dst : dst) ~(src : src) =
-      failwith "Students! This is your job!"
+    let mov ~(dst : dst) ~(src : src) = 
+      let r15 = `Reg X86_64_Architecture.R15 in match dst, src with
+      | `Addr x, `Addr y when x = y -> []
+      | `Reg x, `Reg y when x = y -> [] 
+      | _, (`Imm _ | `Reg _) | `Reg _, _ -> [Instruction (movq ~src:src ~dst:dst)]
+      | _ -> Instruction (movq ~src:src  ~dst:r15)
+              :: (if dst = r15 then [] else [ Instruction (movq ~src:r15 ~dst:dst) ])
 
     let bin ins ~dst ~srcl ~srcr =
-      failwith "Students! This is your job!"
+      let r15 = `Reg X86_64_Architecture.R15 in 
+      (mov ~src:srcr ~dst:r15) @ (Instruction (ins ~src:srcl ~dst:r15) :: (if dst = r15 then [] else [ Instruction (movq ~src:r15 ~dst:dst) ]))
 
     let add ~dst ~srcl ~srcr =
-      failwith "Students! This is your job!"
+      bin addq ~dst:dst ~srcl:srcl ~srcr:srcr
 
     let sub ~dst ~srcl ~srcr =
       failwith "Students! This is your job!"
 
-    let mul ~dst ~srcl ~srcr =
-      failwith "Students! This is your job!"
+    let mul ~dst ~srcl ~srcr =  
+      bin imulq ~dst:dst ~srcl:srcl ~srcr:srcr
 
     let div ~dst ~srcl ~srcr =
       failwith "Students! This is your job!"
 
     let andl ~dst ~srcl ~srcr =
-      failwith "Students! This is your job!"
+      bin andq ~dst:dst ~srcl:srcl ~srcr:srcr
 
     let orl ~dst ~srcl ~srcr =
       failwith "Students! This is your job!"
 
     let conditional_jump ~cc ~srcl ~srcr ~ll ~lr =
-      failwith "Students! This is your job!"
+      let r15 = `Reg X86_64_Architecture.R15 in
+      [Instruction (movq ~src:srcl ~dst:r15); Instruction (cmpq ~src1:srcr ~src2:r15); Instruction (jccl ~cc:cc ~tgt:ll); Instruction (jmpl ~tgt:lr)]
 
     let switch ?default ~discriminant ~cases () =
       failwith "Students! This is your job!"
-
   end
 
 module FrameManager(IS : InstructionSelector) : FrameManager =
@@ -545,6 +551,8 @@ module FrameManager(IS : InstructionSelector) : FrameManager =
         (** Maps stack-allocated variable names to stack slots expressed as
             frame-pointer relative offsets. *)
       }
+    
+    open T
 
     (** [empty_frame fd] returns [true] if and only if the stack frame described
         by [fd] is empty. *)
@@ -562,20 +570,35 @@ module FrameManager(IS : InstructionSelector) : FrameManager =
       (* Student! Implement me! *)
       { param_count = 0; locals_space = 0; stack_map = S.IdMap.empty; }
 
-    let location_of fd id =
-      failwith "Students! This is your job!"
+    let location_of fd id = match S.IdMap.find_opt id fd.stack_map with
+      | Some x -> {offset = Some (Lit x); base = Some RBP; idx = None; scale = `One; }
+      | None -> {offset = Some (Lab (data_label_of_global id)); base = Some (RIP); idx = None; scale = `One; }
 
-    let function_prologue fd =
-      (* Student! Implement me! *)
-      []
+    let function_prologue fd = match fd.locals_space with
+      | 0 -> [Instruction (pushq ~src:rbp); Instruction (movq ~src:rsp ~dst:rbp)]
+      | _ -> [Instruction (pushq ~src:rbp); Instruction (movq ~src:rsp ~dst:rbp); Instruction (subq ~src:(liti (stack_usage_after_prologue fd)) ~dst:rsp)]
 
     let function_epilogue fd =
       (* Student! Implement me! *)
       []
 
-    let call fd ~kind ~f ~args =
-      failwith "Students! This is your job!"
+    let call fd ~kind ~f ~args = match kind with
+      | `Normal -> 
+        begin
+          let alignement = if (List.length args * 8) mod 16 = 0 then None else Some (subq ~src:(liti 8) ~dst:rsp, addq ~src:(liti 8) ~dst:rsp) in
+          let pushArgs = List.rev_map (fun arg -> Instruction (pushq ~src:arg)) args in
+          let offset = liti(8 * (List.length args)) in 
+          let x = match alignement with
+            | None -> []
+            | Some (inst, _) -> [Instruction inst]
+          in let y = match alignement with
+          | None -> []
+          | Some (_, inst') -> [Instruction inst']
+          in 
+            x @ pushArgs @ [Instruction (calldi ~tgt:f); Instruction (addq ~src:offset ~dst:rsp)] @ y
+        end
 
+      | `Tail -> function_epilogue fd @ [Instruction (jmpdi~tgt:f)]
   end
 
 module CG =
