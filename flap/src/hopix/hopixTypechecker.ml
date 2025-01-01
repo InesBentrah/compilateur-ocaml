@@ -118,7 +118,7 @@ and synth_pattern :
       HopixTypes.aty * HopixTypes.typing_environment
   = fun env Position.{ value = p; position = pos; } -> match p with
   | PTypeAnnotation (p, ty) ->
-    let ty' = ty_to_aty ty in
+    let ty' = HopixTypes.internalize_ty env ty in
     let env' = check_pattern env p ty' in
     (ty', env')
 
@@ -129,7 +129,7 @@ and synth_pattern :
 
   | PTaggedValue(cons, Some tll, pl) ->
     let scheme = HopixTypes.lookup_type_scheme_of_constructor (Position.position cons) (Position.value cons) env in
-    let type_list = List.map ty_to_aty tll in
+    let type_list = List.map (HopixTypes.internalize_ty env) tll in
     let aty = try_instantiate_type_scheme pos scheme type_list in
     let tl, out = HopixTypes.destruct_function_type_maximally pos aty in
     let env' = List.fold_left2 check_pattern env pl tl in
@@ -177,13 +177,13 @@ let rec synth_expression :
 
   | Variable (i, Some tll) ->
     let scheme = HopixTypes.lookup_type_scheme_of_identifier (Position.position i) (Position.value i) env in
-    let atyl = List.map ty_to_aty tll in
+    let atyl = List.map (HopixTypes.internalize_ty env) tll in
     try_instantiate_type_scheme pos scheme atyl
 
   | Tagged (_, None, _) -> failwith "Si on en croit le sujet les types sommes doivent avoir leurs types explicités."
   | Tagged (cons, Some tll, el) ->
     let scheme = HopixTypes.lookup_type_scheme_of_constructor (Position.position cons) (Position.value cons) env in
-    let atyl = List.map ty_to_aty tll in
+    let atyl = List.map (HopixTypes.internalize_ty env) tll in
     let applied = try_instantiate_type_scheme pos scheme atyl in
     synth_inner_tagged env el applied
 
@@ -286,7 +286,7 @@ let rec synth_expression :
     HopixTypes.hunit
 
   | TypeAnnotation (e, ty) -> (* Ne peut pas contenir de Forall d'après l'AST *)
-    let aty = ty_to_aty ty in (* donc les fonctions anonymes (annotées d'après le sujet) *)
+    let aty = HopixTypes.internalize_ty env ty in (* donc les fonctions anonymes (annotées d'après le sujet) *)
     check_expression env e aty; (* ont des types explicites *)
     aty
 

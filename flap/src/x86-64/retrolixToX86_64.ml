@@ -501,42 +501,85 @@ module InstructionSelector : InstructionSelector =
   struct
     open T
 
-    let mov ~(dst : dst) ~(src : src) = 
+    let mov ~(dst : dst) ~(src : src) =
       let r15 = `Reg X86_64_Architecture.R15 in match dst, src with
       | `Addr x, `Addr y when x = y -> []
-      | `Reg x, `Reg y when x = y -> [] 
+      | `Reg x, `Reg y when x = y -> []
       | _, (`Imm _ | `Reg _) | `Reg _, _ -> [Instruction (movq ~src:src ~dst:dst)]
       | _ -> Instruction (movq ~src:src  ~dst:r15)
               :: (if dst = r15 then [] else [ Instruction (movq ~src:r15 ~dst:dst) ])
 
     let bin ins ~dst ~srcl ~srcr =
-      let r15 = `Reg X86_64_Architecture.R15 in 
-      (mov ~src:srcr ~dst:r15) @ (Instruction (ins ~src:srcl ~dst:r15) :: (if dst = r15 then [] else [ Instruction (movq ~src:r15 ~dst:dst) ]))
+      let prefix = mov ~dst ~src:srcl in
+      match dst, srcr with
+      | `Addr _, `Addr _ ->
+        prefix
+        @[Instruction (movq ~src:srcr ~dst:scratch)]
+        @[Instruction (ins ~src:scratch ~dst)]
+
+      | _ ->
+        prefix
+        @[Instruction (ins ~src:srcr ~dst)]
 
     let add ~dst ~srcl ~srcr =
-      bin addq ~dst:dst ~srcl:srcl ~srcr:srcr
+      bin addq ~dst ~srcl ~srcr
 
     let sub ~dst ~srcl ~srcr =
-      failwith "Students! This is your job!"
+      bin subq ~dst ~srcl ~srcr
 
-    let mul ~dst ~srcl ~srcr =  
-      bin imulq ~dst:dst ~srcl:srcl ~srcr:srcr
+    let mul ~dst ~srcl ~srcr =
+      bin imulq ~dst ~srcl ~srcr
 
     let div ~dst ~srcl ~srcr =
-      failwith "Students! This is your job!"
+      let rax = `Reg X86_64_Architecture.RAX in
+      let rdx = `Reg X86_64_Architecture.RDX in
+
+      let place ~dst = match dst with
+        (* Ici on se sert de scratch comme poublle *)
+        | r when r = rax ->
+          [Instruction (popq ~dst:rdx);
+           Instruction (popq ~dst:scratch)]
+        | r when r = rdx ->
+          [Instruction (movq ~src:rax ~dst:rdx);
+           Instruction (popq ~dst:scratch);
+           Instruction (popq ~dst:rax)]
+        | _   ->
+          [Instruction (movq ~src:rax ~dst:dst);
+           Instruction (popq ~dst:rdx);
+           Instruction (popq ~dst:rax)]
+      in
+
+      (* On sauvegarde les valeurs de ces registes avant d'y toucher *)
+      [Instruction (pushq ~src:rax); Instruction (pushq ~src:rdx)]
+
+      (* Puis on positionne la valeur à diviser, et on divise *)
+      @[Instruction (movq ~src:srcl ~dst:rax);
+        Instruction cqto;
+        Instruction (movq ~src:srcr ~dst:scratch);
+        Instruction (idivq ~src:scratch)]
+
+      (* On met ensuite tout à sa place *)
+      @(place ~dst:dst)
 
     let andl ~dst ~srcl ~srcr =
-      bin andq ~dst:dst ~srcl:srcl ~srcr:srcr
+      bin andq ~dst ~srcl ~srcr
 
     let orl ~dst ~srcl ~srcr =
-      failwith "Students! This is your job!"
+      bin orq ~dst ~srcl ~srcr
 
     let conditional_jump ~cc ~srcl ~srcr ~ll ~lr =
       let r15 = `Reg X86_64_Architecture.R15 in
       [Instruction (movq ~src:srcl ~dst:r15); Instruction (cmpq ~src1:srcr ~src2:r15); Instruction (jccl ~cc:cc ~tgt:ll); Instruction (jmpl ~tgt:lr)]
 
     let switch ?default ~discriminant ~cases () =
-      failwith "Students! This is your job!"
+      let suffix = match default with
+        | Some a -> [Instruction (jmpl ~tgt:a)]
+        | _ -> []
+      in let jumpArr = Array.mapi (fun i label ->
+        [cmpq ~src1:(liti i) ~src2:discriminant;
+         jccl ~cc:E ~tgt:label]) cases
+      in (jumpArr |> Array.to_list |> List.flatten |> T.insns)
+      @ suffix
   end
 
 module FrameManager(IS : InstructionSelector) : FrameManager =
@@ -551,7 +594,7 @@ module FrameManager(IS : InstructionSelector) : FrameManager =
         (** Maps stack-allocated variable names to stack slots expressed as
             frame-pointer relative offsets. *)
       }
-    
+
     open T
 
     (** [empty_frame fd] returns [true] if and only if the stack frame described
@@ -567,8 +610,16 @@ module FrameManager(IS : InstructionSelector) : FrameManager =
       + fd.locals_space
 
     let frame_descriptor ~params ~locals =
-      (* Student! Implement me! *)
-      { param_count = 0; locals_space = 0; stack_map = S.IdMap.empty; }
+      (* Les locals sont associés aux places -0, -8, -16 ...
+         Les params eux ont été push dans le stack avant le rbp, il faut donc se
+         décaler de 2, une case pour le premier argument et une case qui contient rbp *)
+      let rec fillsm c op nameList sm = match nameList with
+        | [] -> sm
+        | t::q -> S.IdMap.add t (Mint.size_in_bytes * c |> Mint.of_int) sm |> fillsm (op c) op q
+      in
+      { param_count = List.length params;
+        locals_space = List.length locals * Mint.size_in_bytes;
+        stack_map = fillsm 0 pred locals S.IdMap.empty |> fillsm 2 succ params; }
 
     let location_of fd id = match S.IdMap.find_opt id fd.stack_map with
       | Some x -> {offset = Some (Lit x); base = Some RBP; idx = None; scale = `One; }
@@ -579,26 +630,29 @@ module FrameManager(IS : InstructionSelector) : FrameManager =
       | _ -> [Instruction (pushq ~src:rbp); Instruction (movq ~src:rsp ~dst:rbp); Instruction (subq ~src:(liti (stack_usage_after_prologue fd)) ~dst:rsp)]
 
     let function_epilogue fd =
-      (* Student! Implement me! *)
-      []
+      let suffix = [Instruction (movq ~src:rbp ~dst:rsp); Instruction (popq ~dst:rbp)] in
+      (*let prefix = match fd.locals_space with
+        | 0 -> []
+        | _ -> [Instruction (addq ~src:(liti (stack_usage_after_prologue fd)) ~dst:rsp)]
+    in prefix  @*) suffix
 
     let call fd ~kind ~f ~args = match kind with
-      | `Normal -> 
+      | `Normal ->
         begin
           let alignement = if (List.length args * 8) mod 16 = 0 then None else Some (subq ~src:(liti 8) ~dst:rsp, addq ~src:(liti 8) ~dst:rsp) in
           let pushArgs = List.rev_map (fun arg -> Instruction (pushq ~src:arg)) args in
-          let offset = liti(8 * (List.length args)) in 
+          let offset = liti(8 * (List.length args)) in
           let x = match alignement with
             | None -> []
             | Some (inst, _) -> [Instruction inst]
           in let y = match alignement with
           | None -> []
           | Some (_, inst') -> [Instruction inst']
-          in 
+          in
             x @ pushArgs @ [Instruction (calldi ~tgt:f); Instruction (addq ~src:offset ~dst:rsp)] @ y
         end
 
-      | `Tail -> function_epilogue fd @ [Instruction (jmpdi~tgt:f)]
+      | `Tail -> function_epilogue fd @ [Instruction (jmpdi ~tgt:f)]
   end
 
 module CG =
