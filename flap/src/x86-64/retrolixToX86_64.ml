@@ -514,8 +514,8 @@ module InstructionSelector : InstructionSelector =
       match dst, srcr with
       | `Addr _, `Addr _ ->
         prefix
-        @[Instruction (movq ~src:srcr ~dst:scratch)]
-        @[Instruction (ins ~src:scratch ~dst)]
+        @[Instruction (movq ~src:srcr ~dst:scratch);
+          Instruction (ins ~src:scratch ~dst)]
 
       | _ ->
         prefix
@@ -610,7 +610,7 @@ module FrameManager(IS : InstructionSelector) : FrameManager =
       + fd.locals_space
 
     let frame_descriptor ~params ~locals =
-      (* Les locals sont associés aux places -0, -8, -16 ...
+      (* Les locals sont associés aux places -8, -16 ...
          Les params eux ont été push dans le stack avant le rbp, il faut donc se
          décaler de 2, une case pour le premier argument et une case qui contient rbp *)
       let rec fillsm c op nameList sm = match nameList with
@@ -619,7 +619,7 @@ module FrameManager(IS : InstructionSelector) : FrameManager =
       in
       { param_count = List.length params;
         locals_space = List.length locals * Mint.size_in_bytes;
-        stack_map = fillsm 0 pred locals S.IdMap.empty |> fillsm 2 succ params; }
+        stack_map = fillsm (-1) pred locals S.IdMap.empty |> fillsm 2 succ params; }
 
     let location_of fd id = match S.IdMap.find_opt id fd.stack_map with
       | Some x -> {offset = Some (Lit x); base = Some RBP; idx = None; scale = `One; }
@@ -627,29 +627,28 @@ module FrameManager(IS : InstructionSelector) : FrameManager =
 
     let function_prologue fd = match fd.locals_space with
       | 0 -> [Instruction (pushq ~src:rbp); Instruction (movq ~src:rsp ~dst:rbp)]
-      | _ -> [Instruction (pushq ~src:rbp); Instruction (movq ~src:rsp ~dst:rbp); Instruction (subq ~src:(liti (stack_usage_after_prologue fd)) ~dst:rsp)]
+      | _ -> [Instruction (pushq ~src:rbp); Instruction (movq ~src:rsp ~dst:rbp); Instruction (subq ~src:(liti (fd.locals_space)) ~dst:rsp)]
 
     let function_epilogue fd =
-      let suffix = [Instruction (movq ~src:rbp ~dst:rsp); Instruction (popq ~dst:rbp)] in
-      (*let prefix = match fd.locals_space with
-        | 0 -> []
-        | _ -> [Instruction (addq ~src:(liti (stack_usage_after_prologue fd)) ~dst:rsp)]
-    in prefix  @*) suffix
+      [addq ~src:(liti fd.locals_space) ~dst:rsp;
+       popq ~dst:rbp] |> insns
 
     let call fd ~kind ~f ~args = match kind with
       | `Normal ->
         begin
-          let alignement = if (List.length args * 8) mod 16 = 0 then None else Some (subq ~src:(liti 8) ~dst:rsp, addq ~src:(liti 8) ~dst:rsp) in
+          let alignement =
+            if (List.length args) mod 2 = 0 then None
+            else Some (subq ~src:(liti Mint.size_in_bytes) ~dst:rsp, addq ~src:(liti Mint.size_in_bytes) ~dst:rsp) in
           let pushArgs = List.rev_map (fun arg -> Instruction (pushq ~src:arg)) args in
-          let offset = liti(8 * (List.length args)) in
-          let x = match alignement with
-            | None -> []
-            | Some (inst, _) -> [Instruction inst]
-          in let y = match alignement with
-          | None -> []
-          | Some (_, inst') -> [Instruction inst']
+          let offset = Mint.size_in_bytes * (List.length args) in
+          let offset =
+            if offset = 0 then []
+            else [Instruction (addq ~src:(liti offset) ~dst:rsp)] in
+          let x, y = match alignement with
+            | None -> ([],[])
+            | Some (a, b) -> (insns [a], insns [b])
           in
-            x @ pushArgs @ [Instruction (calldi ~tgt:f); Instruction (addq ~src:offset ~dst:rsp)] @ y
+            x @ pushArgs @ (Instruction (calldi ~tgt:f) :: offset) @ y
         end
 
       | `Tail -> function_epilogue fd @ [Instruction (jmpdi ~tgt:f)]
